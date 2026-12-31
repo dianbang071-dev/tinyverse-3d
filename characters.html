@@ -1,0 +1,816 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>TINYVERSE — Studio Karakter 3D (ZENO, LUNA, BRUNO, MIKA)</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23233b5d' stroke='%23f7c548' stroke-width='4'/%3E%3Ctext x='32' y='43' font-size='34' font-family='sans-serif' font-weight='900' text-anchor='middle' fill='%23ffd866'%3ET%3C/text%3E%3C/svg%3E" />
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #141c2c; color: #f4f7fb;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    }
+    #studio-canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+    #studio-canvas:active { cursor: grabbing; }
+    .panel {
+      background: rgba(15, 23, 40, 0.78);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(154, 194, 246, 0.22);
+      box-shadow: 0 12px 32px rgba(0,0,0,0.38);
+    }
+    .tab-btn {
+      transition: transform 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+      border: 1.5px solid rgba(154, 194, 246, 0.22);
+      background: rgba(20, 32, 54, 0.72);
+    }
+    .tab-btn:hover { border-color: rgba(247, 197, 72, 0.55); transform: translateY(-1px); }
+    .tab-btn.active {
+      background: linear-gradient(180deg, #ffe27a 0%, #f0ad28 100%);
+      color: #162032; border-color: #fff2b8; font-weight: 800;
+      box-shadow: 0 4px 16px rgba(240, 173, 40, 0.35);
+    }
+    .chip-btn {
+      background: rgba(20, 32, 54, 0.75); border: 1px solid rgba(154, 194, 246, 0.24);
+      transition: background 0.14s ease, border-color 0.14s ease;
+    }
+    .chip-btn:hover { background: rgba(34, 52, 86, 0.88); border-color: rgba(247, 197, 72, 0.55); }
+    .chip-btn.active { background: rgba(240, 173, 40, 0.24); border-color: #f7c548; color: #ffe49c; }
+  </style>
+</head>
+<body>
+  <canvas id="studio-canvas"></canvas>
+
+  <!-- Top bar: title + character tabs -->
+  <div class="fixed top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <div class="panel rounded-2xl px-4 py-2 pointer-events-auto">
+      <div class="flex items-center gap-2.5">
+        <span class="text-base sm:text-lg font-black tracking-wider text-amber-300">TINYVERSE</span>
+        <span class="text-[11px] uppercase tracking-widest text-blue-200/80 font-semibold border-l border-blue-200/20 pl-2.5">Studio Karakter 3D</span>
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-1.5 pointer-events-auto" id="char-tabs">
+      <button data-char="zeno"  class="tab-btn active px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer">ZENO</button>
+      <button data-char="luna"  class="tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer">LUNA</button>
+      <button data-char="bruno" class="tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer">BRUNO</button>
+      <button data-char="mika"  class="tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer">MIKA</button>
+      <button data-char="all"   class="tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer">Semua (4)</button>
+    </div>
+  </div>
+
+  <!-- Left compact character info card -->
+  <div id="info-card" class="fixed left-3 bottom-16 sm:bottom-4 z-20 panel rounded-2xl p-3.5 w-64 max-w-[82vw] pointer-events-auto hidden sm:block">
+    <div class="flex items-center gap-2.5 mb-2">
+      <div id="info-badge" class="w-9 h-9 rounded-full flex items-center justify-center font-black text-white border-2 border-amber-300/70 shrink-0">Z</div>
+      <div>
+        <div id="info-name" class="font-black text-sm text-white leading-tight">ZENO</div>
+        <div id="info-role" class="text-[11px] text-amber-300 font-semibold">The Explorer</div>
+      </div>
+    </div>
+    <div id="info-body" class="text-[11px] text-blue-100/85 leading-relaxed space-y-1"></div>
+  </div>
+
+  <!-- Right / bottom camera & pose controls -->
+  <div class="fixed right-3 bottom-3 left-3 sm:left-auto z-20 flex flex-wrap items-center justify-center sm:justify-end gap-1.5 pointer-events-auto">
+    <div class="panel rounded-xl p-1 flex items-center gap-1 text-[11px]">
+      <button data-cam="front" class="chip-btn active px-2.5 py-1 rounded-lg cursor-pointer">Depan</button>
+      <button data-cam="face"  class="chip-btn px-2.5 py-1 rounded-lg cursor-pointer">Wajah</button>
+      <button data-cam="side"  class="chip-btn px-2.5 py-1 rounded-lg cursor-pointer">Samping</button>
+      <button data-cam="back"  class="chip-btn px-2.5 py-1 rounded-lg cursor-pointer">Belakang</button>
+      <button id="btn-spin"    class="chip-btn px-2.5 py-1 rounded-lg cursor-pointer">↻ Putar</button>
+    </div>
+    <div class="panel rounded-xl p-1 flex items-center gap-1 text-[11px]">
+      <button data-pose="idle" class="chip-btn active px-2.5 py-1 rounded-lg cursor-pointer">Idle</button>
+      <button data-pose="walk" class="chip-btn px-2.5 py-1 rounded-lg cursor-pointer">Jalan</button>
+      <button data-pose="wave" class="chip-btn px-2.5 py-1 rounded-lg cursor-pointer">Sapa</button>
+    </div>
+  </div>
+
+  <div class="fixed top-14 left-3 text-[10px] text-blue-100/65 pointer-events-none hidden md:block">
+    Seret mouse: putar 360° • Scroll: zoom wajah &amp; detail pakaian
+  </div>
+
+<script>
+(() => {
+  'use strict';
+
+  /* =====================================================================
+   * 1. CHARACTER METADATA (MATCHING USER DESIGN SHEET)
+   * ===================================================================== */
+  const CHAR_INFO = {
+    zeno: {
+      name: 'ZENO', role: 'The Explorer', badge: '#3f7d2f',
+      traits: [
+        '• Rambut coklat jabrik berlapis + goggle kuningan berlensa kaca',
+        '• Jaket penjelajah hijau zaitun ber-kerah & ritsleting terbuka',
+        '• Syal rajut kuning melingkar, celana pendek coklat kargo',
+        '• Ransel kulit coklat ber-gesper + lentera kuningan menyala',
+        '• Sepatu bot bertali coklat & sarung tangan fingerless gelap'
+      ],
+      headScale: [1.0, 0.96, 0.96], torsoW: 0.72, torsoH: 0.94, torsoD: 0.56, legH: 0.74, legR: 0.145, armL: 0.76, armR: 0.118, shoulderW: 0.44,
+      skin: [0.95, 0.78, 0.65], eyeCol: '#5d341a', irisLow: '#d99138', hairCol: '#4a2c18'
+    },
+    luna: {
+      name: 'LUNA', role: 'The Engineer', badge: '#d88e14',
+      traits: [
+        '• Rambut oranye-merah dengan kuncir kuda tinggi melengkung',
+        '• Goggle insinyur bingkai oranye-kuningan lensa sian',
+        '• Jaket kuning cerah di atas kaos dalam gelap + sabuk alat',
+        '• Celana kargo coklat & sepatu bot bertali kokoh',
+        '• Ransel alat & kunci inggris (wrench) baja di tangan kanan'
+      ],
+      headScale: [0.98, 0.95, 0.94], torsoW: 0.64, torsoH: 0.88, torsoD: 0.50, legH: 0.76, legR: 0.132, armL: 0.74, armR: 0.106, shoulderW: 0.39,
+      skin: [0.96, 0.80, 0.68], eyeCol: '#7a4518', irisLow: '#e8a83c', hairCol: '#c84b1a'
+    },
+    bruno: {
+      name: 'BRUNO', role: 'The Guardian', badge: '#2668bd',
+      traits: [
+        '• Tubuh besar kokoh, dada bidang & lengan berotot kuat',
+        '• Rambut hitam pendek rapi + goggle coklat-kuningan',
+        '• Rompi pelindung biru royal beraksen bahu emas & tali kulit',
+        '• Celana jeans biru tua, pelindung lutut baja & sarung tangan',
+        '• Perisai biru-emas besar ber-lambang bintang di punggung'
+      ],
+      headScale: [1.06, 0.96, 1.00], torsoW: 1.08, torsoH: 1.02, torsoD: 0.80, legH: 0.64, legR: 0.195, armL: 0.82, armR: 0.168, shoulderW: 0.63,
+      skin: [0.93, 0.75, 0.61], eyeCol: '#382518', irisLow: '#8f5d2c', hairCol: '#242022'
+    },
+    mika: {
+      name: 'MIKA', role: 'The Scout', badge: '#6c3ea8',
+      traits: [
+        '• Tudung ungu-indigo lembut ber-list ungu terang & poni perak',
+        '• Syal ungu melingkar rapi & mantel tunik pengintai',
+        '• Sabuk silang kulit, sarung tangan ungu gelap & bot tinggi',
+        '• Tabung anak panah (quiver) ber-bulu di punggung',
+        '• Busur kayu lengkung (recurve bow) di tangan kiri'
+      ],
+      headScale: [0.96, 0.95, 0.94], torsoW: 0.62, torsoH: 0.86, torsoD: 0.48, legH: 0.72, legR: 0.126, armL: 0.72, armR: 0.102, shoulderW: 0.37,
+      skin: [0.96, 0.82, 0.73], eyeCol: '#58348f', irisLow: '#ba88ff', hairCol: '#cfd4e6'
+    }
+  };
+
+  /* =====================================================================
+   * 2. WEBGL STUDIO ENGINE (3-POINT LIGHTING + WRAP SSS + TEXTURED FACE)
+   * ===================================================================== */
+  const canvas = document.getElementById('studio-canvas');
+  const gl = canvas.getContext('webgl', { antialias: true, alpha: false });
+  if (!gl) { alert('WebGL tidak tersedia'); return; }
+
+  const M4 = {
+    mul: (a,b) => { const o=new Float32Array(16); for(let i=0;i<4;i++) for(let j=0;j<4;j++) o[j*4+i]=a[i]*b[j*4]+a[4+i]*b[j*4+1]+a[8+i]*b[j*4+2]+a[12+i]*b[j*4+3]; return o; },
+    persp: (fov,asp,n,f) => { const k=1/Math.tan(fov/2), nf=1/(n-f); return new Float32Array([k/asp,0,0,0, 0,k,0,0, 0,0,(f+n)*nf,-1, 0,0,2*f*n*nf,0]); },
+    lookAt: (e,t,u) => {
+      let zx=e[0]-t[0],zy=e[1]-t[1],zz=e[2]-t[2],zl=Math.hypot(zx,zy,zz)||1; zx/=zl;zy/=zl;zz/=zl;
+      let xx=u[1]*zz-u[2]*zy,xy=u[2]*zx-u[0]*zz,xz=u[0]*zy-u[1]*zx,xl=Math.hypot(xx,xy,xz)||1; xx/=xl;xy/=xl;xz/=xl;
+      const yx=zy*xz-zz*xy,yy=zz*xx-zx*xz,yz=zx*xy-zy*xx;
+      return new Float32Array([xx,yx,zx,0, xy,yy,zy,0, xz,yz,zz,0, -(xx*e[0]+xy*e[1]+xz*e[2]),-(yx*e[0]+yy*e[1]+yz*e[2]),-(zx*e[0]+zy*e[1]+zz*e[2]),1]);
+    },
+    trs: (t,ry,rx,rz,s) => {
+      const cy=Math.cos(ry),sy=Math.sin(ry),cx=Math.cos(rx),sx=Math.sin(rx),cz=Math.cos(rz),sz=Math.sin(rz);
+      return new Float32Array([(cy*cz+sy*sx*sz)*s[0],(cx*sz)*s[0],(-sy*cz+cy*sx*sz)*s[0],0, (-cy*sz+sy*sx*cz)*s[1],(cx*cz)*s[1],(sy*sz+cy*sx*cz)*s[1],0, (sy*cx)*s[2],(-sx)*s[2],(cy*cx)*s[2],0, t[0],t[1],t[2],1]);
+    }
+  };
+
+  function makeProg(vs, fs) {
+    const c = (t, s) => { const sh=gl.createShader(t); gl.shaderSource(sh,s); gl.compileShader(sh); if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(sh)); return sh; };
+    const p = gl.createProgram(); gl.attachShader(p, c(gl.VERTEX_SHADER, vs)); gl.attachShader(p, c(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p);
+    return p;
+  }
+
+  // Rich 3-point studio PBR shader with wrap subsurface scattering (makes skin & cloth look soft & sculpted!)
+  const VS = `
+    attribute vec3 aPos, aNormal;
+    attribute vec2 aUv;
+    uniform mat4 uProj, uView, uModel;
+    varying vec3 vNormal, vWorldPos;
+    varying vec2 vUv;
+    void main() {
+      vec4 wp = uModel * vec4(aPos, 1.0);
+      vWorldPos = wp.xyz;
+      vNormal = normalize(mat3(uModel) * aNormal);
+      vUv = aUv;
+      gl_Position = uProj * uView * wp;
+    }
+  `;
+  const FS = `
+    precision mediump float;
+    varying vec3 vNormal, vWorldPos;
+    varying vec2 vUv;
+    uniform vec3 uColor, uCamPos;
+    uniform float uRough, uMetal, uWrap, uRim, uEmissive, uUseTex, uAlpha, uStreak;
+    uniform sampler2D uTex;
+
+    const float PI = 3.14159265;
+    float D_GGX(vec3 N, vec3 H, float r) {
+      float a = r*r, a2 = a*a, nh = max(dot(N, H), 0.0), d = nh*nh*(a2-1.0)+1.0;
+      return a2 / max(PI * d * d, 0.0001);
+    }
+    vec3 F_Sch(float ct, vec3 F0) { return F0 + (1.0 - F0) * pow(clamp(1.0 - ct, 0.0, 1.0), 5.0); }
+
+    void main() {
+      vec3 N = normalize(vNormal);
+      vec3 V = normalize(uCamPos - vWorldPos);
+      vec3 albedo = uColor;
+      if (uUseTex > 0.5) {
+        vec4 t = texture2D(uTex, vUv);
+        albedo = mix(uColor, t.rgb, t.a);
+      }
+
+      // Subtle hair / cloth micro-texture shading so nothing looks flat!
+      if (uStreak > 0.5) {
+        float st = sin(vUv.x * 95.0) * 0.06 + sin(vUv.x * 230.0) * 0.03;
+        albedo *= (0.96 + st);
+      }
+
+      // 3-Point Studio Lighting:
+      vec3 L1 = normalize(vec3(0.55, 0.72, 0.78));   // Warm Key Light
+      vec3 C1 = vec3(1.28, 1.18, 1.04);
+      vec3 L2 = normalize(vec3(-0.78, 0.42, 0.35));  // Cool Sky Fill Light
+      vec3 C2 = vec3(0.46, 0.62, 0.90);
+      vec3 L3 = normalize(vec3(-0.20, 0.58, -0.92)); // Golden Rim Backlight
+      vec3 C3 = vec3(0.92, 0.80, 0.62);
+
+      // Soft wrap diffuse (prevents harsh flat dark shadow band on skin & rounded cloth!)
+      float d1 = max((dot(N, L1) + uWrap) / (1.0 + uWrap), 0.0);
+      float d2 = max((dot(N, L2) + uWrap) / (1.0 + uWrap), 0.0);
+      float d3 = max(dot(N, L3), 0.0);
+
+      // Subtle warm subsurface blush at terminator for skin
+      vec3 sss = (uWrap > 0.25) ? vec3(0.98, 0.48, 0.36) * pow(1.0 - abs(dot(N, L1)), 2.2) * 0.14 : vec3(0.0);
+
+      // Specular GGX highlights
+      vec3 F0 = mix(vec3(0.045), albedo, uMetal);
+      vec3 H1 = normalize(V + L1);
+      float ndf = D_GGX(N, H1, max(uRough, 0.06));
+      vec3 F = F_Sch(max(dot(H1, V), 0.0), F0);
+      vec3 spec = ndf * F * 0.28 * max(dot(N, L1), 0.0);
+
+      vec3 H3 = normalize(V + L3);
+      float rimSpec = pow(max(dot(N, H3), 0.0), 18.0) * 0.18;
+
+      // Hemispheric soft bounce
+      vec3 hemi = mix(vec3(0.16, 0.18, 0.24), vec3(0.44, 0.49, 0.58), N.y * 0.5 + 0.5);
+      float rim = pow(1.0 - max(dot(N, V), 0.0), 2.8) * uRim;
+
+      vec3 lit = albedo * (hemi + C1 * d1 * 0.72 + C2 * d2 * 0.48 + C3 * d3 * 0.22) * (1.0 - uMetal * 0.32)
+               + spec * C1 + sss + vec3(1.0, 0.90, 0.72) * (rim * 0.62 + rimSpec);
+
+      lit = mix(lit, albedo * 1.45, uEmissive);
+      // Soft ACES filmic tone map
+      lit = clamp((lit * (2.51 * lit + 0.03)) / (lit * (2.43 * lit + 0.59) + 0.14), 0.0, 1.0);
+      gl_FragColor = vec4(lit, uAlpha);
+    }
+  `;
+
+  // Gradient Studio Backdrop shader
+  const BG_VS = `attribute vec2 aPos; varying vec2 vUv; void main(){ vUv = aPos*0.5+0.5; gl_Position = vec4(aPos, 0.999, 1.0); }`;
+  const BG_FS = `precision mediump float; varying vec2 vUv; void main(){ vec2 c=vUv-vec2(0.5,0.46); float d=length(c*vec2(1.1,1.3)); vec3 col=mix(vec3(0.24,0.34,0.50), vec3(0.08,0.12,0.20), smoothstep(0.0,0.85,d)); gl_FragColor=vec4(col,1.0); }`;
+
+  const prog = makeProg(VS, FS);
+  const bgProg = makeProg(BG_VS, BG_FS);
+  const u = {};
+  ['uProj','uView','uModel','uColor','uCamPos','uRough','uMetal','uWrap','uRim','uEmissive','uUseTex','uAlpha','uStreak','uTex'].forEach(n => u[n] = gl.getUniformLocation(prog, n));
+  const aPos = gl.getAttribLocation(prog, 'aPos'), aNorm = gl.getAttribLocation(prog, 'aNormal'), aUv = gl.getAttribLocation(prog, 'aUv');
+
+  /* =====================================================================
+   * 3. PAINTED 512×512 FACE TEXTURES (ONE PER HERO!)
+   * ===================================================================== */
+  function createFaceTexture(ch) {
+    const S = 512;
+    const c = document.createElement('canvas'); c.width = c.height = S;
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, S, S);
+
+    // Subtle facial shading: soft cheeks, nose bridge shadow, warm chin tint
+    const cx = S * 0.5, cy = S * 0.50;
+    const cheekGrad = (x, y) => {
+      const g = ctx.createRadialGradient(x, y, 4, x, y, 52);
+      g.addColorStop(0, 'rgba(235, 112, 98, 0.36)');
+      g.addColorStop(1, 'rgba(235, 112, 98, 0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, 52, 0, Math.PI * 2); ctx.fill();
+    };
+    cheekGrad(cx - 88, cy + 36);
+    cheekGrad(cx + 88, cy + 36);
+
+    // Draw big expressive glossy stylized eyes!
+    const drawEye = (ex, ey, side) => {
+      // Soft upper shadow
+      ctx.fillStyle = 'rgba(130, 82, 62, 0.16)';
+      ctx.beginPath(); ctx.ellipse(ex, ey - 10, 44, 48, 0, 0, Math.PI * 2); ctx.fill();
+
+      // White sclera
+      ctx.fillStyle = '#fbfcfe';
+      ctx.beginPath(); ctx.ellipse(ex, ey, 38, 44, 0, 0, Math.PI * 2); ctx.fill();
+
+      // Iris gradient
+      const ig = ctx.createLinearGradient(ex, ey - 32, ex, ey + 34);
+      ig.addColorStop(0, '#1e1618');
+      ig.addColorStop(0.35, ch.eyeCol);
+      ig.addColorStop(1, ch.irisLow);
+      ctx.fillStyle = ig;
+      ctx.beginPath(); ctx.ellipse(ex + side * 2, ey + 4, 27, 33, 0, 0, Math.PI * 2); ctx.fill();
+
+      // Dark pupil
+      ctx.fillStyle = '#120d10';
+      ctx.beginPath(); ctx.ellipse(ex + side * 2, ey + 2, 13, 17, 0, 0, Math.PI * 2); ctx.fill();
+
+      // Glowing inner crescent at bottom of iris
+      ctx.fillStyle = 'rgba(255, 240, 195, 0.48)';
+      ctx.beginPath(); ctx.ellipse(ex + side * 2, ey + 22, 15, 7, 0, 0, Math.PI * 2); ctx.fill();
+
+      // Main big glossy white catchlight + secondary sparkle dot
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.ellipse(ex - 9, ey - 14, 10, 12, -0.25, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(ex + 12, ey + 11, 5, 0, Math.PI * 2); ctx.fill();
+
+      // Upper eyelash arc (bold for Luna & Mika!)
+      ctx.strokeStyle = '#1d1414';
+      ctx.lineWidth = (ch.name === 'LUNA' || ch.name === 'MIKA') ? 11 : 8;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(ex, ey + 6, 42, Math.PI * 1.12, Math.PI * 1.88);
+      ctx.stroke();
+
+      // Cute corner wing lash for Luna & Mika
+      if (ch.name === 'LUNA' || ch.name === 'MIKA') {
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.moveTo(ex + side * 36, ey - 10);
+        ctx.lineTo(ex + side * 49, ey - 20);
+        ctx.stroke();
+      }
+    };
+
+    drawEye(cx - 56, cy - 6, -1);
+    drawEye(cx + 56, cy - 6,  1);
+
+    // Expressive eyebrows
+    ctx.strokeStyle = ch.hairCol;
+    ctx.lineCap = 'round';
+    ctx.lineWidth = (ch.name === 'BRUNO') ? 16 : (ch.name === 'ZENO' ? 12 : 9);
+    ctx.beginPath();
+    ctx.moveTo(cx - 88, cy - 62 + (ch.name === 'BRUNO' ? 4 : 0));
+    ctx.quadraticCurveTo(cx - 56, cy - 82, cx - 26, cy - 64);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx + 26, cy - 64);
+    ctx.quadraticCurveTo(cx + 56, cy - 82, cx + 88, cy - 62 + (ch.name === 'BRUNO' ? 4 : 0));
+    ctx.stroke();
+
+    // Cute warm smile
+    ctx.strokeStyle = '#7e3a2b';
+    ctx.lineWidth = 7;
+    ctx.lineCap = 'round';
+    if (ch.name === 'LUNA' || ch.name === 'BRUNO') {
+      ctx.fillStyle = '#c85a4c';
+      ctx.beginPath(); ctx.moveTo(cx - 26, cy + 62); ctx.quadraticCurveTo(cx, cy + 92, cx + 26, cy + 62); ctx.quadraticCurveTo(cx, cy + 68, cx - 26, cy + 62); ctx.fill();
+      ctx.fillStyle = '#fff9f2';
+      ctx.beginPath(); ctx.moveTo(cx - 20, cy + 64); ctx.quadraticCurveTo(cx, cy + 70, cx + 20, cy + 64); ctx.quadraticCurveTo(cx, cy + 76, cx - 20, cy + 64); ctx.fill();
+    } else {
+      ctx.beginPath(); ctx.moveTo(cx - 24, cy + 64); ctx.quadraticCurveTo(cx, cy + 84, cx + 24, cy + 64); ctx.stroke();
+    }
+
+    // Subtle freckles on Zeno!
+    if (ch.name === 'ZENO') {
+      ctx.fillStyle = 'rgba(138, 78, 48, 0.42)';
+      [[-84,32],[-96,40],[-76,42],[84,32],[96,40],[76,42]].forEach(([dx,dy]) => {
+        ctx.beginPath(); ctx.arc(cx + dx, cy + dy, 3.2, 0, Math.PI * 2); ctx.fill();
+      });
+    }
+
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    return tex;
+  }
+
+  const FACE_TEX = {};
+  Object.keys(CHAR_INFO).forEach(k => { FACE_TEX[k] = createFaceTexture(CHAR_INFO[k]); });
+
+  /* =====================================================================
+   * 4. HIGH-DETAIL SCULPTED GEOMETRY BUILDERS (LATHE, CAPSULE, RBOX, STAR)
+   * ===================================================================== */
+  function makeMesh(p, n, uv, idx) {
+    const buf = (target, arr, Type) => { const b=gl.createBuffer(); gl.bindBuffer(target,b); gl.bufferData(target,new Type(arr),gl.STATIC_DRAW); return b; };
+    return {
+      pb: buf(gl.ARRAY_BUFFER, p, Float32Array),
+      nb: buf(gl.ARRAY_BUFFER, n, Float32Array),
+      ub: buf(gl.ARRAY_BUFFER, uv, Float32Array),
+      ib: buf(gl.ELEMENT_ARRAY_BUFFER, idx, Uint16Array),
+      count: idx.length
+    };
+  }
+
+  // Smooth Lathe builder (rotates a 2D [r, y] profile around Y axis!)
+  function createLathe(profile, seg = 28) {
+    const p = [], n = [], uv = [], idx = [];
+    const m = profile.length;
+    for (let i = 0; i < m; i++) {
+      const [r, y] = profile[i];
+      const prev = profile[Math.max(0, i-1)], next = profile[Math.min(m-1, i+1)];
+      let dr = next[0] - prev[0], dy = next[1] - prev[1];
+      let nr = dy, ny = -dr, nl = Math.hypot(nr, ny) || 1; nr /= nl; ny /= nl;
+      for (let j = 0; j <= seg; j++) {
+        const u = j / seg, a = u * Math.PI * 2;
+        const ca = Math.cos(a), sa = Math.sin(a);
+        p.push(ca * r, y, sa * r);
+        n.push(ca * nr, ny, sa * nr);
+        uv.push(u, i / (m - 1));
+      }
+    }
+    for (let i = 0; i < m - 1; i++) for (let j = 0; j < seg; j++) {
+      const a = i*(seg+1)+j, b = a+seg+1;
+      idx.push(a, a+1, b, b, a+1, b+1);
+    }
+    return makeMesh(p, n, uv, idx);
+  }
+
+  // Sphere with clean front-facing planar-ish UV for our 512px painted faces!
+  function createHeadSphere(lat = 22, lon = 28) {
+    const p = [], n = [], uv = [], idx = [];
+    for (let i = 0; i <= lat; i++) {
+      const v = i / lat, th = v * Math.PI, st = Math.sin(th), ct = Math.cos(th);
+      for (let j = 0; j <= lon; j++) {
+        const u = j / lon, ph = u * Math.PI * 2;
+        const x = Math.sin(ph) * st, y = ct, z = Math.cos(ph) * st;
+        // Subtle wider cheeks & slightly softer chin
+        const cheek = 1.0 + Math.exp(-Math.pow(y + 0.18, 2) * 8.0) * 0.06;
+        p.push(x * 0.5 * cheek, y * 0.5, z * 0.5);
+        n.push(x, y, z);
+        // Front hemisphere (+Z) maps cleanly across [0..1] face canvas
+        uv.push(z > 0 ? 0.5 + x * 0.56 : -2.0, z > 0 ? 0.5 - y * 0.56 : -2.0);
+      }
+    }
+    for (let i = 0; i < lat; i++) for (let j = 0; j < lon; j++) {
+      const a = i*(lon+1)+j, b = a+lon+1; idx.push(a, b, a+1, b, b+1, a+1);
+    }
+    return makeMesh(p, n, uv, idx);
+  }
+
+  function createRBox(e = 0.36, lat = 14, lon = 22) {
+    const p=[], n=[], uv=[], idx=[], sp=(v,pw)=>Math.sign(v)*Math.pow(Math.abs(v),pw);
+    for(let i=0;i<=lat;i++){
+      const eta=-Math.PI/2+(i/lat)*Math.PI, ce=Math.cos(eta), se=Math.sin(eta);
+      for(let j=0;j<=lon;j++){
+        const om=-Math.PI+(j/lon)*Math.PI*2, co=Math.cos(om), so=Math.sin(om);
+        const x=sp(ce,e)*sp(co,e)*0.5, y=sp(se,e)*0.5, z=sp(ce,e)*sp(so,e)*0.5;
+        const nx=sp(ce,2-e)*sp(co,2-e), ny=sp(se,2-e), nz=sp(ce,2-e)*sp(so,2-e), nl=Math.hypot(nx,ny,nz)||1;
+        p.push(x,y,z); n.push(nx/nl,ny/nl,nz/nl); uv.push(j/lon,i/lat);
+      }
+    }
+    for(let i=0;i<lat;i++) for(let j=0;j<lon;j++){const a=i*(lon+1)+j,b=a+lon+1; idx.push(a,b,a+1,b,b+1,a+1);}
+    return makeMesh(p,n,uv,idx);
+  }
+
+  function createTorus(R=0.5, r=0.14, seg=28, tube=12) {
+    const p=[], n=[], uv=[], idx=[];
+    for(let i=0;i<=seg;i++){const u=i/seg*Math.PI*2,cu=Math.cos(u),su=Math.sin(u); for(let j=0;j<=tube;j++){const v=j/tube*Math.PI*2,cv=Math.cos(v),sv=Math.sin(v); p.push((R+r*cv)*cu,(R+r*cv)*su,r*sv); n.push(cv*cu,cv*su,sv); uv.push(i/seg,j/tube);}}
+    for(let i=0;i<seg;i++) for(let j=0;j<tube;j++){const a=i*(tube+1)+j,b=a+tube+1; idx.push(a,b,a+1,b,b+1,a+1);}
+    return makeMesh(p,n,uv,idx);
+  }
+
+  function createStar() {
+    const pts=10, p=[0,0,0.22, 0,0,-0.22], n=[0,0,1, 0,0,-1], uv=[0.5,0.5, 0.5,0.5], idx=[];
+    for(let i=0;i<pts;i++){const a=i/pts*Math.PI*2-Math.PI/2, r=i%2===0?0.52:0.24; p.push(Math.cos(a)*r,Math.sin(a)*r,0); n.push(Math.cos(a)*0.8,Math.sin(a)*0.8,0.25); uv.push(0.5,0.5);}
+    for(let i=0;i<pts;i++){const a=2+i,b=2+(i+1)%pts; idx.push(0,a,b, 1,b,a);}
+    return makeMesh(p,n,uv,idx);
+  }
+
+  const MESH = {
+    head: createHeadSphere(),
+    sphere: createLathe([[0,-0.5],[0.25,-0.43],[0.43,-0.25],[0.5,0],[0.43,0.25],[0.25,0.43],[0,0.5]], 24),
+    dome: createLathe([[0,0.5],[0.26,0.44],[0.44,0.25],[0.52,0.0],[0.53,-0.12]], 24),
+    capsule: createLathe([[0,-0.52],[0.24,-0.48],[0.44,-0.34],[0.48,-0.20],[0.48,0.20],[0.44,0.34],[0.24,0.48],[0,0.52]], 20),
+    jacket: createLathe([[0,-0.52],[0.46,-0.50],[0.52,-0.32],[0.44,-0.02],[0.49,0.30],[0.40,0.48],[0.18,0.52],[0,0.52]], 24),
+    tunic: createLathe([[0,-0.56],[0.56,-0.52],[0.48,-0.22],[0.40,0.08],[0.48,0.34],[0.38,0.48],[0,0.52]], 24),
+    hairLock: createLathe([[0,-0.52],[0.09,-0.36],[0.22,-0.06],[0.28,0.26],[0.22,0.44],[0,0.50]], 16),
+    cyl: createLathe([[0,-0.5],[0.5,-0.5],[0.5,0.5],[0,0.5]], 24),
+    rbox: createRBox(0.36),
+    torus: createTorus(0.5, 0.14),
+    star: createStar(),
+    pedestal: createLathe([[0,-0.2],[1.42,-0.2],[1.42,-0.02],[1.32,0.08],[0,0.08]], 36)
+  };
+  const quadBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,1,-1,-1,1,-1,1,1,-1,1,1]), gl.STATIC_DRAW);
+
+  function draw(mesh, model, col, o = {}) {
+    gl.uniformMatrix4fv(u.uModel, false, model);
+    gl.uniform3fv(u.uColor, col);
+    gl.uniform1f(u.uRough, o.rough ?? 0.55);
+    gl.uniform1f(u.uMetal, o.metal ?? 0.04);
+    gl.uniform1f(u.uWrap, o.wrap ?? 0.18);
+    gl.uniform1f(u.uRim, o.rim ?? 0.48);
+    gl.uniform1f(u.uEmissive, o.emissive ?? 0.0);
+    gl.uniform1f(u.uAlpha, o.alpha ?? 1.0);
+    gl.uniform1f(u.uStreak, o.streak ? 1.0 : 0.0);
+    gl.uniform1f(u.uUseTex, o.tex ? 1.0 : 0.0);
+    if (o.tex) { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, o.tex); gl.uniform1i(u.uTex, 0); }
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.pb); gl.enableVertexAttribArray(aPos); gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.nb); gl.enableVertexAttribArray(aNorm); gl.vertexAttribPointer(aNorm, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.ub); gl.enableVertexAttribArray(aUv); gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.ib); gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
+  }
+  const cd = (p, tx, ty, tz, rx, ry, rz, sx, sy, sz, m, c, o) => draw(m, M4.mul(p, M4.trs([tx,ty,tz], ry, rx, rz, [sx,sy,sz])), c, o);
+
+  /* =====================================================================
+   * 5. SCULPTED HERO BUILDER (ZENO, LUNA, BRUNO, MIKA)
+   * ===================================================================== */
+  function drawHero(id, pos, yaw, t, pose) {
+    const ch = CHAR_INFO[id];
+    const isWalk = pose === 'walk', isWave = pose === 'wave';
+    const breathe = Math.sin(t * 2.4) * 0.025;
+    const walkBob = isWalk ? Math.abs(Math.sin(t * 7.5)) * 0.09 : 0;
+    const legSw = isWalk ? Math.sin(t * 7.5) * 0.56 : 0;
+    const root = M4.trs([pos[0], pos[1] + walkBob, pos[2]], yaw, 0, 0, [1, 1, 1]);
+
+    const legTop = ch.legH;
+    const torsoY = legTop + ch.torsoH * 0.5 + breathe;
+    const headY  = legTop + ch.torsoH + 0.50 + breathe * 1.2;
+    const shY    = legTop + ch.torsoH - 0.14 + breathe;
+
+    // Color palettes matching reference Character Design Sheet
+    const skin = ch.skin, boot = [0.32, 0.20, 0.12], sole = [0.16, 0.11, 0.09], glove = [0.22, 0.16, 0.13];
+    const palette = {
+      zeno:  { top:[0.34,0.56,0.23], inner:[0.22,0.20,0.18], pants:[0.30,0.27,0.22], acc:[0.96,0.78,0.18], hair:[0.32,0.18,0.10] },
+      luna:  { top:[0.96,0.72,0.14], inner:[0.26,0.22,0.20], pants:[0.36,0.27,0.20], acc:[0.90,0.44,0.14], hair:[0.78,0.28,0.11] },
+      bruno: { top:[0.20,0.46,0.82], inner:[0.16,0.20,0.28], pants:[0.15,0.23,0.38], acc:[0.96,0.76,0.22], hair:[0.15,0.13,0.14] },
+      mika:  { top:[0.38,0.23,0.62], inner:[0.22,0.18,0.30], pants:[0.20,0.18,0.28], acc:[0.78,0.56,0.96], hair:[0.82,0.84,0.92] }
+    }[id];
+
+    // ---- Legs + Sculpted Stylized Boots (collar cuff + rounded toe + thick sole + lace straps) ----
+    for (const s of [-1, 1]) {
+      const sw = s < 0 ? legSw : -legSw;
+      const lx = s * (ch.torsoW * 0.27);
+      // Thigh/pants
+      cd(root, lx, legTop * 0.56, 0, sw, 0, 0, ch.legR * 2.1, legTop * 0.90, ch.legR * 2.1, MESH.capsule, palette.pants, { rough: 0.78, rim: 0.35 });
+      // Bare knee skin for Zeno shorts
+      if (id === 'zeno') cd(root, lx, legTop * 0.42, 0, sw, 0, 0, ch.legR * 1.65, 0.22, ch.legR * 1.65, MESH.capsule, skin, { wrap: 0.45 });
+      // Bruno armored knee pad
+      if (id === 'bruno') cd(root, lx, legTop * 0.44, ch.legR * 0.85, sw, 0, 0, 0.22, 0.20, 0.14, MESH.rbox, [0.56, 0.62, 0.72], { metal: 0.78, rough: 0.25 });
+      // Boot shaft & ankle cuff
+      const bz = Math.sin(sw) * 0.18;
+      cd(root, lx, 0.26, bz, sw*0.35, 0, 0, ch.legR * 2.35, 0.34, ch.legR * 2.45, MESH.capsule, boot, { rough: 0.48, rim: 0.35 });
+      cd(root, lx, 0.38, bz, sw*0.35, 0, 0, ch.legR * 2.55, 0.11, ch.legR * 2.65, MESH.rbox, [0.46, 0.30, 0.18], { rough: 0.58 });
+      // Toe box + thick sole
+      cd(root, lx, 0.12, bz + 0.08, sw*0.35, 0, 0, ch.legR * 2.35, 0.22, ch.legR * 3.10, MESH.rbox, boot, { rough: 0.44, rim: 0.35 });
+      cd(root, lx, 0.04, bz + 0.08, sw*0.35, 0, 0, ch.legR * 2.46, 0.09, ch.legR * 3.22, MESH.rbox, sole, { rough: 0.86 });
+    }
+
+    // ---- Torso (sculpted flared jacket / tunic + inner shirt + belt + buckle + straps) ----
+    cd(root, 0, torsoY, 0, 0, 0, 0, ch.torsoW, ch.torsoH, ch.torsoD, id === 'mika' ? MESH.tunic : MESH.jacket, palette.top, { rough: 0.62, rim: 0.48, wrap: 0.24 });
+    // Inner shirt V-opening on front
+    cd(root, 0, torsoY + 0.12, ch.torsoD * 0.39, 0, 0, 0, ch.torsoW * 0.34, ch.torsoH * 0.62, 0.14, MESH.rbox, palette.inner, { rough: 0.78 });
+    // Utility / explorer leather belt
+    cd(root, 0, legTop + 0.10, 0, 0, 0, 0, ch.torsoW * 0.90, 0.15, ch.torsoD * 0.88, MESH.rbox, [0.36, 0.22, 0.12], { rough: 0.46 });
+    cd(root, 0, legTop + 0.10, ch.torsoD * 0.45, 0, 0, 0, 0.22, 0.15, 0.09, MESH.rbox, [0.96, 0.78, 0.24], { metal: 0.92, rough: 0.18 });
+    // Shoulder straps (leather harness!)
+    for (const s of [-1, 1]) {
+      cd(root, s * ch.torsoW * 0.28, torsoY + 0.06, 0, 0, 0, 0, 0.11, ch.torsoH * 0.88, ch.torsoD * 0.94, MESH.rbox, [0.42, 0.26, 0.14], { rough: 0.52 });
+    }
+    // Bruno gold shoulder pads (lifted cleanly above shoulder spheres — zero z-fighting)
+    if (id === 'bruno') {
+      for (const s of [-1, 1]) {
+        cd(root, s * (ch.shoulderW + 0.02), shY + 0.14, 0, 0, 0, s * -0.22, 0.44, 0.24, 0.48, MESH.dome, [0.96, 0.76, 0.22], { metal: 0.88, rough: 0.20, rim: 0.65 });
+      }
+    }
+
+    // ---- Arms + Rolled Cuffs + Gloved Hands ----
+    const aL = isWalk ? -legSw * 0.8 : (id === 'mika' ? -0.45 : -0.15);
+    const aR = isWave ? -2.35 + Math.sin(t * 9.0) * 0.32 : (isWalk ? legSw * 0.8 : (id === 'zeno' || id === 'luna' ? -0.58 : -0.15));
+    const drawArm = (side, pitch, holdFn) => {
+      const sx = side * ch.shoulderW;
+      const armRoot = M4.mul(root, M4.trs([sx, shY, 0], 0, pitch, side * -0.18, [1, 1, 1]));
+      cd(armRoot, 0, 0, 0, 0, 0, 0, ch.armR * 2.2, ch.armR * 2.1, ch.armR * 2.2, MESH.sphere, palette.top, { rough: 0.62, rim: 0.4 });
+      cd(armRoot, 0, -ch.armL * 0.42, 0, 0, 0, 0, ch.armR * 1.95, ch.armL * 0.88, ch.armR * 1.95, MESH.capsule, palette.top, { rough: 0.62, rim: 0.38 });
+      // Cuff ring
+      cd(armRoot, 0, -ch.armL * 0.72, 0, 0, 0, 0, ch.armR * 2.25, 0.10, ch.armR * 2.25, MESH.rbox, palette.acc, { rough: 0.5 });
+      // Hand / glove
+      cd(armRoot, 0, -ch.armL * 0.88, 0, 0, 0, 0, ch.armR * 2.15, ch.armR * 2.0, ch.armR * 2.15, MESH.sphere, glove, { rough: 0.48, rim: 0.35 });
+      if (holdFn) holdFn(armRoot, -ch.armL * 0.90);
+    };
+
+    drawArm(-1, aL, id === 'mika' ? (ar, hy) => {
+      // Mika's curved wooden Recurve Bow!
+      cd(ar, -0.06, hy, 0.18, 0, Math.PI/2, 0, 1.05, 1.05, 0.12, MESH.torus, [0.58, 0.36, 0.18], { rough: 0.45 });
+      cd(ar, -0.06, hy, 0.12, 0, 0, 0, 0.03, 1.02, 0.03, MESH.cyl, [0.95, 0.92, 0.84], { rough: 0.6 });
+    } : null);
+
+    drawArm(1, aR, (ar, hy) => {
+      if (id === 'zeno' && !isWave) {
+        // Zeno's glowing brass explorer Lantern!
+        cd(ar, 0, hy - 0.14, 0.12, 0, 0, 0, 0.16, 0.08, 0.16, MESH.cyl, [0.88, 0.68, 0.24], { metal: 0.9, rough: 0.2 });
+        cd(ar, 0, hy - 0.32, 0.12, 0, 0, 0, 0.24, 0.30, 0.24, MESH.capsule, [1.0, 0.82, 0.30], { emissive: 0.92 });
+        cd(ar, 0, hy - 0.48, 0.12, 0, 0, 0, 0.28, 0.08, 0.28, MESH.cyl, [0.88, 0.68, 0.24], { metal: 0.9, rough: 0.2 });
+      } else if (id === 'luna' && !isWave) {
+        // Luna's metallic Steel Wrench!
+        cd(ar, 0, hy - 0.22, 0.12, 0.35, 0, 0, 0.09, 0.56, 0.05, MESH.rbox, [0.76, 0.80, 0.86], { metal: 0.92, rough: 0.2 });
+        cd(ar, 0, hy - 0.50, 0.20, 0.35, 0, 0, 0.22, 0.20, 0.06, MESH.torus, [0.76, 0.80, 0.86], { metal: 0.92, rough: 0.2 });
+      }
+    });
+
+    // ---- Neck & High-Res Painted Face Head ----
+    cd(root, 0, headY - 0.38, 0, 0, 0, 0, 0.28, 0.26, 0.28, MESH.capsule, skin, { wrap: 0.45, rough: 0.48 });
+    cd(root, 0, headY, 0, 0, 0, 0, ch.headScale[0], ch.headScale[1], ch.headScale[2], MESH.head, skin, { tex: FACE_TEX[id], wrap: 0.48, rough: 0.42, rim: 0.52 });
+    // Sculpted Ears + Cute Nose
+    cd(root, -0.50, headY - 0.02, -0.04, 0, 0, 0.15, 0.13, 0.19, 0.11, MESH.sphere, skin, { wrap: 0.5, rough: 0.48 });
+    cd(root,  0.50, headY - 0.02, -0.04, 0, 0,-0.15, 0.13, 0.19, 0.11, MESH.sphere, skin, { wrap: 0.5, rough: 0.48 });
+    cd(root, 0, headY - 0.05, 0.48, 0, 0, 0, 0.09, 0.075, 0.09, MESH.sphere, [skin[0]*0.98, skin[1]*0.88, skin[2]*0.84], { wrap: 0.5, rough: 0.4 });
+
+    // ---- Sculpted Hair, Goggles, Scarf, Hood & Back Gear ----
+    const drawGoggles = (rimCol, lensCol, yOff = 0.26) => {
+      // Leather strap around head
+      cd(root, 0, headY + yOff, -0.04, Math.PI/2, 0, 0, 1.03, 0.98, 0.16, MESH.torus, [0.34, 0.20, 0.12], { rough: 0.55 });
+      for (const gx of [-0.19, 0.19]) {
+        cd(root, gx, headY + yOff, 0.40, Math.PI/2, 0, 0, 0.28, 0.14, 0.28, MESH.cyl, rimCol, { metal: 0.9, rough: 0.18, rim: 0.6 });
+        cd(root, gx, headY + yOff, 0.46, Math.PI/2, 0, 0, 0.19, 0.06, 0.19, MESH.cyl, lensCol, { rough: 0.06, metal: 0.2, emissive: 0.32 });
+      }
+      cd(root, 0, headY + yOff, 0.44, 0, 0, 0, 0.14, 0.08, 0.08, MESH.rbox, rimCol, { metal: 0.9, rough: 0.2 });
+    };
+
+    if (id === 'zeno') {
+      // Full chestnut hair crown + back nape coverage (zero bald back!)
+      cd(root, 0, headY + 0.16, -0.09, -0.18, 0, 0, 1.09, 0.96, 1.06, MESH.dome, palette.hair, { streak: true, rough: 0.58, rim: 0.45 });
+      cd(root, 0, headY - 0.04, -0.18, 0, 0, 0, 0.98, 0.88, 0.82, MESH.sphere, palette.hair, { streak: true, rough: 0.60, rim: 0.4 });
+      [[-0.36,0.38,0.06,-0.4,0.55],[0.36,0.40,0.04,-0.35,-0.55],[0,0.50,-0.12,-0.6,0.0],[-0.20,0.46,-0.28,-0.9,0.28],[0.22,0.44,-0.28,-0.9,-0.28],[-0.42,0.12,-0.28,-0.4,0.72],[0.42,0.12,-0.28,-0.4,-0.72],[0,0.32,0.20,0.4,0.18]].forEach(([hx,hy,hz,rx,rz]) => {
+        cd(root, hx, headY + hy, hz, rx, 0, rz, 0.44, 0.46, 0.44, MESH.hairLock, palette.hair, { streak: true, rough: 0.55, rim: 0.45 });
+      });
+      drawGoggles([0.88, 0.68, 0.22], [0.46, 0.80, 0.98], 0.30);
+      // Snug yellow rolled scarf + tail
+      cd(root, 0, headY - 0.42, 0, Math.PI/2, 0, 0, 0.72, 0.72, 0.36, MESH.torus, palette.acc, { rough: 0.78, rim: 0.4 });
+      cd(root, 0.14, headY - 0.56, 0.26, 0.3, 0, -0.18, 0.18, 0.34, 0.09, MESH.rbox, palette.acc, { rough: 0.78 });
+      // Explorer leather backpack + flap + brass buckles + rolled bedmat
+      cd(root, 0, torsoY + 0.02, -ch.torsoD * 0.68, 0, 0, 0, 0.66, 0.72, 0.38, MESH.rbox, [0.58, 0.35, 0.16], { rough: 0.62, rim: 0.4 });
+      cd(root, 0, torsoY + 0.26, -ch.torsoD * 0.72, 0, 0, 0, 0.62, 0.26, 0.42, MESH.rbox, [0.48, 0.28, 0.13], { rough: 0.58 });
+      cd(root, -0.16, torsoY + 0.12, -ch.torsoD * 0.91, 0, 0, 0, 0.08, 0.12, 0.06, MESH.rbox, [0.96, 0.78, 0.24], { metal: 0.9, rough: 0.18 });
+      cd(root,  0.16, torsoY + 0.12, -ch.torsoD * 0.91, 0, 0, 0, 0.08, 0.12, 0.06, MESH.rbox, [0.96, 0.78, 0.24], { metal: 0.9, rough: 0.18 });
+      cd(root, 0, torsoY + 0.44, -ch.torsoD * 0.64, 0, 0, Math.PI/2, 0.24, 0.68, 0.24, MESH.capsule, [0.36, 0.52, 0.28], { rough: 0.8 });
+    } else if (id === 'luna') {
+      // Soft rounded auburn hair + full rear coverage + side bangs + HUGE curved ponytail!
+      cd(root, 0, headY + 0.16, -0.09, -0.16, 0, 0, 1.07, 0.96, 1.05, MESH.dome, palette.hair, { streak: true, rough: 0.52, rim: 0.45 });
+      cd(root, 0, headY - 0.04, -0.18, 0, 0, 0, 0.96, 0.88, 0.80, MESH.sphere, palette.hair, { streak: true, rough: 0.54, rim: 0.4 });
+      cd(root, -0.35, headY + 0.06, 0.20, 0.2, 0, 0.35, 0.34, 0.48, 0.30, MESH.hairLock, palette.hair, { streak: true });
+      cd(root,  0.35, headY + 0.06, 0.20, 0.2, 0,-0.35, 0.34, 0.48, 0.30, MESH.hairLock, palette.hair, { streak: true });
+      // Teal/gold hair tie + lush arched ponytail
+      cd(root, 0, headY + 0.30, -0.48, 0.3, 0, 0, 0.30, 0.22, 0.30, MESH.torus, [0.18, 0.68, 0.72], { rough: 0.4 });
+      cd(root, 0, headY + 0.26, -0.70, 0.65, 0, 0, 0.52, 0.68, 0.50, MESH.capsule, palette.hair, { streak: true, rough: 0.48, rim: 0.5 });
+      cd(root, 0, headY - 0.14, -0.86, 0.22 + Math.sin(t*3)*0.08, 0, 0, 0.44, 0.64, 0.40, MESH.hairLock, palette.hair, { streak: true, rough: 0.48 });
+      drawGoggles([0.92, 0.48, 0.14], [0.42, 0.88, 1.0], 0.30);
+      // Engineer tool backpack
+      cd(root, 0, torsoY, -ch.torsoD * 0.68, 0, 0, 0, 0.58, 0.62, 0.34, MESH.rbox, [0.56, 0.36, 0.18], { rough: 0.62, rim: 0.4 });
+      cd(root, 0, torsoY + 0.12, -ch.torsoD * 0.86, 0, 0, 0, 0.46, 0.28, 0.14, MESH.rbox, [0.92, 0.72, 0.20], { rough: 0.5 });
+    } else if (id === 'bruno') {
+      // Deep black swept pompadour hair + full back hair coverage + sturdy broad goggles
+      cd(root, 0, headY + 0.18, -0.09, -0.16, 0, 0, 1.13, 0.94, 1.09, MESH.dome, [0.09, 0.08, 0.10], { streak: true, rough: 0.68, rim: 0.25 });
+      cd(root, 0, headY - 0.04, -0.18, 0, 0, 0, 1.03, 0.88, 0.86, MESH.sphere, [0.09, 0.08, 0.10], { streak: true, rough: 0.70, rim: 0.22 });
+      cd(root, 0, headY + 0.40, 0.14, 0.55, 0, 0, 0.72, 0.36, 0.54, MESH.rbox, [0.09, 0.08, 0.10], { streak: true, rough: 0.65, rim: 0.25 });
+      drawGoggles([0.74, 0.52, 0.24], [0.42, 0.74, 0.96], 0.30);
+      // Massive Guardian curved royal-blue & gold Shield on back!
+      cd(root, 0, torsoY + 0.04, -ch.torsoD * 0.64, Math.PI/2, 0, 0, 0.96, 0.20, 1.12, MESH.rbox, [0.96, 0.76, 0.24], { metal: 0.88, rough: 0.20, rim: 0.6 });
+      cd(root, 0, torsoY + 0.04, -ch.torsoD * 0.74, Math.PI/2, 0, 0, 0.78, 0.14, 0.92, MESH.rbox, [0.16, 0.40, 0.82], { metal: 0.68, rough: 0.24 });
+      cd(root, 0, torsoY + 0.04, -ch.torsoD * 0.83, 0, 0, 0, 0.38, 0.38, 0.14, MESH.star, [1.0, 0.88, 0.32], { metal: 0.92, emissive: 0.4 });
+    } else if (id === 'mika') {
+      // Closed full purple Scout Hood + tucked silver hair bangs + violet scarf + quiver!
+      cd(root, 0, headY + 0.14, -0.10, -0.18, 0, 0, 1.24, 1.20, 1.22, MESH.dome, palette.top, { rough: 0.68, rim: 0.50 });
+      cd(root, 0, headY - 0.04, -0.22, 0, 0, 0, 1.16, 1.08, 1.02, MESH.sphere, palette.top, { rough: 0.70, rim: 0.42 });
+      cd(root, 0, headY + 0.12, 0.14, -0.12, 0, 0, 1.18, 1.12, 0.22, MESH.torus, palette.acc, { rough: 0.62, rim: 0.48 });
+      cd(root, 0, headY + 0.08, -0.62, 0.55, 0, 0, 0.72, 0.78, 0.78, MESH.hairLock, palette.top, { rough: 0.68 });
+      // Silver hair bangs tucked cleanly beneath hood rim framing face
+      cd(root, -0.29, headY + 0.10, 0.28, 0.08, 0, 0.28, 0.22, 0.40, 0.22, MESH.hairLock, palette.hair, { streak: true, rough: 0.42 });
+      cd(root,  0.29, headY + 0.10, 0.28, 0.08, 0,-0.28, 0.22, 0.40, 0.22, MESH.hairLock, palette.hair, { streak: true, rough: 0.42 });
+      cd(root,  0.00, headY + 0.28, 0.26, 0.45, 0, 0.12, 0.34, 0.26, 0.20, MESH.rbox, palette.hair, { streak: true, rough: 0.42 });
+      // Draped violet scarf
+      cd(root, 0, headY - 0.42, 0, Math.PI/2, 0, 0, 0.76, 0.76, 0.34, MESH.torus, [0.58, 0.26, 0.76], { rough: 0.72, rim: 0.4 });
+      // Angled leather Quiver with feathered arrows (pulled back clear of scarf)
+      cd(root, 0.14, torsoY + 0.10, -ch.torsoD * 0.74, 0, 0, -0.34, 0.26, 0.78, 0.26, MESH.capsule, [0.50, 0.30, 0.16], { rough: 0.6 });
+      for (let i = -1; i <= 1; i++) {
+        cd(root, 0.26 + i*0.07, torsoY + 0.52, -ch.torsoD * 0.74, 0, 0, -0.34, 0.04, 0.34, 0.04, MESH.cyl, [0.76, 0.58, 0.34], {});
+        cd(root, 0.31 + i*0.07, torsoY + 0.66, -ch.torsoD * 0.74, 0, 0, -0.34, 0.12, 0.14, 0.04, MESH.rbox, [0.95, 0.90, 0.82], { emissive: 0.2 });
+      }
+    }
+  }
+
+  /* =====================================================================
+   * 6. ORBIT CAMERA, UI CONTROLS & RENDER LOOP
+   * ===================================================================== */
+  let activeChar = 'zeno', pose = 'idle', autoSpin = false;
+  let camYaw = 0.22, camPitch = 0.12, camDist = 5.4, camTargetY = 1.38;
+  let dragging = false, lastX = 0, lastY = 0, totalTime = 0;
+
+  canvas.addEventListener('pointerdown', e => { dragging = true; lastX = e.clientX; lastY = e.clientY; autoSpin = false; document.getElementById('btn-spin').classList.remove('active'); });
+  window.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    camYaw -= (e.clientX - lastX) * 0.008;
+    camPitch = Math.max(-0.18, Math.min(0.68, camPitch + (e.clientY - lastY) * 0.006));
+    lastX = e.clientX; lastY = e.clientY;
+  });
+  window.addEventListener('pointerup', () => dragging = false);
+  canvas.addEventListener('wheel', e => { camDist = Math.max(2.4, Math.min(11.0, camDist + e.deltaY * 0.004)); }, { passive: true });
+
+  function updateInfoCard() {
+    const card = document.getElementById('info-card');
+    if (activeChar === 'all') { card.classList.add('sm:hidden'); card.classList.remove('sm:block'); return; }
+    card.classList.remove('sm:hidden'); card.classList.add('sm:block');
+    const c = CHAR_INFO[activeChar];
+    document.getElementById('info-badge').textContent = c.name[0];
+    document.getElementById('info-badge').style.background = c.badge;
+    document.getElementById('info-name').textContent = c.name;
+    document.getElementById('info-role').textContent = c.role;
+    document.getElementById('info-body').innerHTML = c.traits.map(t => `<div>${t}</div>`).join('');
+  }
+
+  function applyCamPreset(p) {
+    autoSpin = false; document.getElementById('btn-spin').classList.remove('active');
+    const isAll = activeChar === 'all';
+    if (p === 'front') { camYaw = 0.08; camPitch = 0.12; camDist = isAll ? 8.2 : 5.4; camTargetY = 1.38; }
+    if (p === 'face')  { camYaw = 0.05; camPitch = 0.04; camDist = isAll ? 6.0 : 3.05; camTargetY = 2.08; }
+    if (p === 'side')  { camYaw = 1.48; camPitch = 0.10; camDist = isAll ? 8.8 : 5.4; camTargetY = 1.38; }
+    if (p === 'back')  { camYaw = Math.PI - 0.12; camPitch = 0.12; camDist = isAll ? 8.2 : 5.4; camTargetY = 1.38; }
+  }
+
+  document.querySelectorAll('#char-tabs button').forEach(btn => {
+    btn.onclick = () => {
+      document.querySelectorAll('#char-tabs button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active'); activeChar = btn.dataset.char;
+      camYaw = 0.08; camPitch = 0.12;
+      camDist = activeChar === 'all' ? 8.2 : 5.4; camTargetY = 1.38;
+      updateInfoCard();
+    };
+  });
+  document.querySelectorAll('[data-cam]').forEach(btn => {
+    btn.onclick = () => {
+      document.querySelectorAll('[data-cam]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active'); applyCamPreset(btn.dataset.cam);
+    };
+  });
+  document.querySelectorAll('[data-pose]').forEach(btn => {
+    btn.onclick = () => {
+      document.querySelectorAll('[data-pose]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active'); pose = btn.dataset.pose;
+    };
+  });
+  document.getElementById('btn-spin').onclick = e => { autoSpin = !autoSpin; e.target.classList.toggle('active', autoSpin); };
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(2, Math.floor(window.innerWidth * dpr)), h = Math.max(2, Math.floor(window.innerHeight * dpr));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    gl.viewport(0, 0, w, h);
+  }
+  window.addEventListener('resize', resize);
+
+  let last = 0;
+  function frame(ts) {
+    const dt = Math.min(0.05, (ts - last) / 1000 || 0.016); last = ts; totalTime += dt;
+    if (autoSpin) camYaw += dt * 0.65;
+    resize();
+
+    gl.clearColor(0.08, 0.12, 0.20, 1.0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+    // Draw smooth radial studio backdrop
+    gl.disable(gl.DEPTH_TEST);
+    gl.useProgram(bgProg);
+    const bgp = gl.getAttribLocation(bgProg, 'aPos');
+    gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf); gl.enableVertexAttribArray(bgp); gl.vertexAttribPointer(bgp, 2, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+    gl.enable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(prog);
+    const proj = M4.persp(0.68, canvas.width / Math.max(1, canvas.height), 0.1, 60);
+    const eye = [
+      Math.sin(camYaw) * Math.cos(camPitch) * camDist,
+      camTargetY + Math.sin(camPitch) * camDist,
+      Math.cos(camYaw) * Math.cos(camPitch) * camDist
+    ];
+    const view = M4.lookAt(eye, [0, camTargetY, 0], [0, 1, 0]);
+    gl.uniformMatrix4fv(u.uProj, false, proj);
+    gl.uniformMatrix4fv(u.uView, false, view);
+    gl.uniform3fv(u.uCamPos, eye);
+
+    if (activeChar === 'all') {
+      draw(MESH.pedestal, M4.trs([0, -0.02, 0], 0, 0, 0, [3.2, 1.0, 1.3]), [0.16, 0.24, 0.36], { rough: 0.35, metal: 0.25, rim: 0.25 });
+      [['zeno',-2.65],['luna',-0.9],['bruno',0.9],['mika',2.65]].forEach(([id, x], i) => {
+        drawHero(id, [x, 0.08, 0], 0, totalTime + i * 0.7, pose);
+      });
+    } else {
+      draw(MESH.pedestal, M4.trs([0, -0.02, 0], 0, 0, 0, [1.0, 1.0, 1.0]), [0.16, 0.24, 0.36], { rough: 0.32, metal: 0.28, rim: 0.3 });
+      draw(MESH.torus, M4.trs([0, 0.09, 0], 0, Math.PI/2, 0, [2.62, 2.62, 0.22]), [0.96, 0.78, 0.28], { metal: 0.9, rough: 0.2, emissive: 0.32 });
+      drawHero(activeChar, [0, 0.08, 0], 0, totalTime, pose);
+    }
+
+    requestAnimationFrame(frame);
+  }
+
+  updateInfoCard();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
