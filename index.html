@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>TINYVERSE: The Giant World — Three.js 3D Engine</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23233b5d' stroke='%23f7c548' stroke-width='4'/%3E%3Ctext x='32' y='43' font-size='34' font-family='sans-serif' font-weight='900' text-anchor='middle' fill='%23ffd866'%3ET%3C/text%3E%3C/svg%3E" />
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #0d1524; color: #f4f7fb;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    }
+    #app-canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+    .panel {
+      background: rgba(13, 22, 38, 0.78);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(154, 194, 246, 0.25);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      border-radius: 14px;
+    }
+    .btn {
+      background: rgba(24, 38, 64, 0.80); color: #eef5ff;
+      border: 1px solid rgba(154, 194, 246, 0.26);
+      border-radius: 10px; padding: 6px 12px; font-size: 12px; font-weight: 700;
+      cursor: pointer; transition: all 0.14s ease;
+    }
+    .btn:hover { background: rgba(38, 60, 100, 0.92); border-color: rgba(247, 197, 72, 0.65); }
+    .btn.active {
+      background: linear-gradient(180deg, #ffe27a 0%, #f0ad28 100%);
+      color: #162032; border-color: #fff2b8;
+      box-shadow: 0 4px 14px rgba(240, 173, 40, 0.35);
+    }
+    .top-bar {
+      position: fixed; top: 12px; left: 12px; right: 12px; z-index: 20;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+      pointer-events: none;
+    }
+    .top-bar > * { pointer-events: auto; }
+    .brand { display: flex; align-items: center; gap: 10px; padding: 8px 14px; }
+    .brand-title {
+      font-size: 18px; font-weight: 900; letter-spacing: 0.08em;
+      background: linear-gradient(180deg, #fff5b0 0%, #ffca3d 55%, #eb9014 100%);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .brand-sub { font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; color: #b7cdec; font-weight: 700; }
+    .group { display: flex; align-items: center; gap: 5px; padding: 5px; }
+    .bottom-bar {
+      position: fixed; bottom: 14px; left: 12px; right: 12px; z-index: 20;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+      pointer-events: none;
+    }
+    .bottom-bar > * { pointer-events: auto; }
+    .status-pill { padding: 6px 12px; font-size: 11px; color: #dce8fa; display: flex; align-items: center; gap: 8px; }
+    #loading-overlay {
+      position: fixed; inset: 0; z-index: 50;
+      background: radial-gradient(circle at center, #1b2b48 0%, #09101c 100%);
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+      transition: opacity 0.45s ease;
+    }
+    #loading-overlay.done { opacity: 0; pointer-events: none; }
+    .spinner {
+      width: 44px; height: 44px; border-radius: 50%;
+      border: 4px solid rgba(255, 226, 122, 0.2); border-top-color: #ffca3d;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #drop-hint {
+      position: fixed; inset: 12px; z-index: 40; display: none;
+      border: 3px dashed #ffca3d; border-radius: 20px;
+      background: rgba(13, 22, 38, 0.82); color: #ffe27a;
+      font-size: 20px; font-weight: 800; align-items: center; justify-content: center;
+    }
+    #drop-hint.show { display: flex; }
+    .hud-quest {
+      position: fixed; top: 68px; left: 12px; z-index: 19;
+      padding: 10px 14px; font-size: 12px; display: none; min-width: 195px;
+    }
+    .hud-quest.show { display: block; }
+    .hud-quest-title { font-size: 10px; text-transform: uppercase; letter-spacing: 0.14em; color: #ffd666; font-weight: 800; margin-bottom: 4px; }
+  </style>
+  <script type="module" crossorigin src="./assets/index-02DmgLg5.js"></script>
+</head>
+<body>
+  <canvas id="app-canvas"></canvas>
+
+  <div id="loading-overlay">
+    <div class="spinner"></div>
+    <div class="brand-title" style="font-size:28px;">TINYVERSE</div>
+    <div id="loading-text" style="font-size:12px;color:#b8ceef;">Memuat model 3D high-poly Zeno...</div>
+  </div>
+
+  <div id="drop-hint">Lepaskan file .glb karakter di sini untuk langsung memuat!</div>
+
+  <div class="top-bar">
+    <div class="panel brand">
+      <div>
+        <div class="brand-title">TINYVERSE</div>
+        <div class="brand-sub">The Giant World • Three.js GLB</div>
+      </div>
+    </div>
+
+    <div class="panel group">
+      <button id="mode-studio" class="btn active">Karakter 3D</button>
+      <button id="mode-play" class="btn">Main di Kamar</button>
+    </div>
+
+    <div class="panel group" id="char-bar">
+      <button data-char="zeno" class="btn active">ZENO</button>
+      <button data-char="luna" class="btn">LUNA</button>
+      <button data-char="bruno" class="btn">BRUNO</button>
+      <button data-char="mika" class="btn">MIKA</button>
+    </div>
+  </div>
+
+  <div id="hud-quest" class="panel hud-quest">
+    <div class="hud-quest-title">Misi Kamar 3×4 m</div>
+    <div id="hud-stars">⭐ Bintang Energi: 0 / 5</div>
+    <div id="hud-portal" style="color:#9ad8ff;margin-top:2px;">🌀 Portal: Terkunci</div>
+    <div id="hud-enemy" style="color:#ff8f8f;margin-top:4px;font-weight:700;">⚔️ Samurai: 100 / 100</div>
+    <div id="weapon-bar" style="display:flex;gap:5px;margin-top:7px;">
+      <button data-weapon="tools" class="btn active" style="padding:4px 8px;font-size:10px;">1: ⚡ Alat</button>
+      <button data-weapon="axe" class="btn" style="padding:4px 8px;font-size:10px;">2: 🔥 Kapak</button>
+      <button data-weapon="none" class="btn" style="padding:4px 8px;font-size:10px;">✋ Tangan</button>
+    </div>
+    <div id="hud-anim" style="font-size:10px;color:#b7cdec;margin-top:6px;">WASD: Jalan • Shift: Lari • Space: Lompat • E: Manjat • F: Tarung</div>
+  </div>
+
+  <div class="bottom-bar">
+    <div class="panel status-pill">
+      <span id="model-status">Memuat Zeno...</span>
+      <span id="gp-status" style="color:#8ec5ff;">🎮 Gamepad: -</span>
+    </div>
+
+    <div class="panel group" id="pose-bar">
+      <button data-pose="idle" class="btn active">Idle</button>
+      <button data-pose="walk" class="btn">Jalan</button>
+      <button data-pose="run" class="btn">Lari</button>
+      <button data-pose="jump" class="btn">Lompat</button>
+      <button data-pose="climb" class="btn">Manjat</button>
+      <button data-pose="attack" class="btn">Tarung</button>
+      <button data-pose="wave" class="btn">Sapa</button>
+    </div>
+
+    <div class="panel group" id="cam-bar">
+      <button data-cam="front" class="btn active">Depan</button>
+      <button data-cam="side" class="btn">Samping</button>
+      <button data-cam="face" class="btn">Wajah</button>
+      <button data-cam="back" class="btn">Belakang</button>
+      <button id="btn-spin" class="btn">↻ Putar</button>
+    </div>
+
+    <div class="panel group">
+      <button data-tod="pagi" class="btn active">Pagi</button>
+      <button data-tod="siang" class="btn">Siang</button>
+      <button data-tod="senja" class="btn">Senja</button>
+      <button data-tod="malam" class="btn">Malam</button>
+      <button id="btn-bloom" class="btn active">Bloom</button>
+      <button id="btn-music" class="btn">🎵 Musik</button>
+    </div>
+  </div>
+
+</body>
+</html>
