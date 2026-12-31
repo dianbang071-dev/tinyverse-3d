@@ -343,79 +343,144 @@ function attachProceduralAnimator(mat, localBox) {
         {
           vec3 _sz = max(uBoxMax - uBoxMin, vec3(0.001));
           vec3 _np = (transformed - uBoxMin) / _sz;
-          float _nx = (_np.x - 0.5) * 2.0; // -1 left .. +1 right
-          float _ny = _np.y;               // 0 soles .. 1 head top
+          float _nx = (_np.x - 0.5) * 2.0; // -1 right .. +1 left (character facing +Z)
+          float _ny = _np.y;               // 0 boot soles .. 1 hair top
           float _nz = (_np.z - 0.5) * 2.0; // -1 back .. +1 front
           float _move = clamp(uWalk + uRun, 0.0, 1.0);
-          float _amp = mix(0.28, 0.52, uRun);
 
-          // 1) Gentle alive breathing (chest expansion + subtle head sway)
-          float _breath = sin(uAnimTime * 2.4) * (1.0 - _move * 0.4);
-          float _chestW = smoothstep(0.36, 0.52, _ny) * smoothstep(0.76, 0.56, _ny);
-          transformed.xz += vec2(_nx, _nz) * _sz.xz * 0.009 * _breath * _chestW;
+          // Joint heights measured directly from Zeno.glb
+          float _ankleY = uBoxMin.y + _sz.y * 0.085;
+          float _kneeY  = uBoxMin.y + _sz.y * 0.215;
+          float _hipY   = uBoxMin.y + _sz.y * 0.340;
+          float _elbowY = uBoxMin.y + _sz.y * 0.500;
+          float _shY    = uBoxMin.y + _sz.y * 0.635;
+          float _shX    = _sz.x * 0.26;
+          float _hipZ   = uBoxMin.z + _sz.z * 0.58; // leg center Z (avoids shifting backpack)
 
-          // 2) Legs swinging smoothly from hip pivot (_ny < 0.39)
-          float _legMask = smoothstep(0.41, 0.25, _ny);
-          float _hipY = uBoxMin.y + _sz.y * 0.40;
-          float _sideR = smoothstep(-0.08, 0.08, _nx);
-          float _sideL = 1.0 - _sideR;
-          float _lAng = sin(uPhase) * _amp * _move * (_sideR - _sideL);
-          // Slight knee tuck on jump
-          _lAng -= uJump * 0.42;
-          float _dyL = transformed.y - _hipY;
-          float _cl = cos(_lAng * _legMask);
-          float _sl = sin(_lAng * _legMask);
-          float _nyL = _dyL * _cl - transformed.z * _sl;
-          float _nzL = _dyL * _sl + transformed.z * _cl;
-          transformed.y = _hipY + _nyL;
-          transformed.z = _nzL;
+          // Clean leg split mask (legs are completely separated below ny = 0.28)
+          float _isLeg = smoothstep(0.36, 0.28, _ny);
+          float _sideL = smoothstep(-0.02, 0.06, _nx); // +X character LEFT leg
+          float _sideR = 1.0 - _sideL;                 // -X character RIGHT leg
 
-          // 3) Arms swinging naturally opposite the legs (0.28 < _ny < 0.74, outer |nx|)
-          float _armYMask = smoothstep(0.26, 0.36, _ny) * smoothstep(0.76, 0.64, _ny);
-          float _armSideL = smoothstep(0.36, 0.56, _nx);   // +X = character's LEFT arm (viewer right)
-          float _armSideR = smoothstep(-0.36, -0.56, _nx); // -X = character's RIGHT arm (viewer left)
-          float _shY = uBoxMin.y + _sz.y * 0.64;
-          float _shX = _sz.x * 0.24;
-          // Left arm (+X) swing
-          if (_armSideL > 0.001) {
-            float _aaL = (-sin(uPhase) * _amp * 0.85 * _move - uJump * 0.65) * _armSideL * _armYMask;
-            float _dyA = transformed.y - _shY;
-            float _ca = cos(_aaL), _sa = sin(_aaL);
-            transformed.y = _shY + (_dyA * _ca - transformed.z * _sa);
-            transformed.z = _dyA * _sa + transformed.z * _ca;
+          // Per-leg cycle phase (180° out of phase between left & right)
+          float _phL = uPhase;
+          float _phR = uPhase + 3.14159265;
+          float _phLeg = mix(_phR, _phL, _sideL);
+
+          // Hip swing: forward (+Z) is negative X-rotation on (dy, dz)
+          float _hipAmp = mix(0.46, 0.88, uRun);
+          float _hipAng = -sin(_phLeg) * _hipAmp * _move - uJump * 0.55;
+
+          // REAL KNEE BEND (strictly backward ONLY, never hyperextends forward!)
+          // Peaks right after toe-off as the leg pulls through forward swing
+          float _kCycle = max(0.0, sin(_phLeg - 1.15));
+          float _kneeAmp = mix(0.82, 1.48, uRun);
+          float _kneeAng = _kCycle * _kneeAmp * _move + uJump * 1.15;
+
+          // Natural ankle/foot toe-off pitch
+          float _ankleAng = sin(_phLeg + 0.6) * mix(0.18, 0.34, uRun) * _move + uJump * 0.32;
+
+          // === FORWARD KINEMATICS: LEG (Ankle -> Knee -> Hip) ===
+          // 1) Ankle pitch (boot below _ankleY)
+          float _ankleMask = smoothstep(0.11, 0.05, _ny) * _isLeg;
+          if (_ankleMask > 0.001) {
+            float _a = _ankleAng * _ankleMask;
+            float _dy = transformed.y - _ankleY;
+            float _dz = transformed.z - _hipZ;
+            float _ca = cos(_a), _sa = sin(_a);
+            transformed.y = _ankleY + (_dy * _ca - _dz * _sa);
+            transformed.z = _hipZ   + (_dy * _sa + _dz * _ca);
           }
-          // Right arm (-X) swing + clean outward shoulder-pivoted Wave!
+
+          // 2) Knee bend (shin + boot below _kneeY bend BACKWARD behind thigh!)
+          float _kneeMask = smoothstep(0.245, 0.175, _ny) * _isLeg;
+          if (_kneeMask > 0.001) {
+            float _a = _kneeAng * _kneeMask;
+            float _dy = transformed.y - _kneeY;
+            float _dz = transformed.z - _hipZ;
+            float _ca = cos(_a), _sa = sin(_a);
+            transformed.y = _kneeY + (_dy * _ca - _dz * _sa);
+            transformed.z = _hipZ  + (_dy * _sa + _dz * _ca);
+          }
+
+          // 3) Hip swing (ENTIRE leg including already-bent knee & boot!)
+          if (_isLeg > 0.001) {
+            float _a = _hipAng * _isLeg;
+            float _dy = transformed.y - _hipY;
+            float _dz = transformed.z - _hipZ;
+            float _ca = cos(_a), _sa = sin(_a);
+            transformed.y = _hipY + (_dy * _ca - _dz * _sa);
+            transformed.z = _hipZ + (_dy * _sa + _dz * _ca);
+          }
+
+          // === FORWARD KINEMATICS: ARMS (Elbow -> Shoulder, excluding backpack behind z) ===
+          float _armFront = smoothstep(-0.22, 0.08, _nz);
+          float _armYMask = smoothstep(0.32, 0.40, _ny) * smoothstep(0.68, 0.58, _ny);
+          float _armSideL = smoothstep(0.38, 0.58, _nx) * _armYMask * _armFront;   // viewer right
+          float _armSideR = smoothstep(-0.38, -0.58, _nx) * _armYMask * _armFront; // viewer left
+          float _elbowMask = smoothstep(0.52, 0.44, _ny);
+          float _armZ = uBoxMin.z + _sz.z * 0.56;
+
+          // Left arm (+X) swings opposite left leg
+          if (_armSideL > 0.001) {
+            // Elbow bend FORWARD (keeps forearm bent naturally while running!)
+            float _eAng = -(uWalk * 0.34 + uRun * 1.15 + uJump * 0.55) * _elbowMask * _armSideL;
+            float _dye = transformed.y - _elbowY, _dze = transformed.z - _armZ;
+            float _ce = cos(_eAng), _se = sin(_eAng);
+            transformed.y = _elbowY + (_dye * _ce - _dze * _se);
+            transformed.z = _armZ   + (_dye * _se + _dze * _ce);
+
+            // Shoulder swing
+            float _sAng = (sin(_phL) * mix(0.42, 0.85, uRun) * _move - uJump * 0.72) * _armSideL;
+            float _dys = transformed.y - _shY, _dzs = transformed.z - _armZ;
+            float _cs = cos(_sAng), _ss = sin(_sAng);
+            transformed.y = _shY  + (_dys * _cs - _dzs * _ss);
+            transformed.z = _armZ + (_dys * _ss + _dzs * _cs);
+          }
+
+          // Right arm (-X) swings opposite right leg + natural ELBOW-PIVOTED Wave!
           if (_armSideR > 0.001) {
-            float _aaR = (sin(uPhase) * _amp * 0.85 * _move - uJump * 0.65) * _armSideR * _armYMask;
-            float _dyA = transformed.y - _shY;
-            float _ca = cos(_aaR), _sa = sin(_aaR);
-            transformed.y = _shY + (_dyA * _ca - transformed.z * _sa);
-            transformed.z = _dyA * _sa + transformed.z * _ca;
+            float _eAng = -(uWalk * 0.34 + uRun * 1.15 + uJump * 0.55) * _elbowMask * _armSideR;
+            float _dye = transformed.y - _elbowY, _dze = transformed.z - _armZ;
+            float _ce = cos(_eAng), _se = sin(_eAng);
+            transformed.y = _elbowY + (_dye * _ce - _dze * _se);
+            transformed.z = _armZ   + (_dye * _se + _dze * _ce);
+
+            float _sAng = (sin(_phR) * mix(0.42, 0.85, uRun) * _move - uJump * 0.72) * _armSideR;
+            float _dys = transformed.y - _shY, _dzs = transformed.z - _armZ;
+            float _cs = cos(_sAng), _ss = sin(_sAng);
+            transformed.y = _shY  + (_dys * _cs - _dzs * _ss);
+            transformed.z = _armZ + (_dys * _ss + _dzs * _cs);
+
+            // Friendly Wave: raise upper arm outward + wave forearm back & forth from elbow!
             if (uWave > 0.001) {
-              float _wMask = _armSideR * _armYMask * uWave;
-              float _wz = (1.15 + sin(uAnimTime * 7.5) * 0.22) * _wMask;
+              float _wMask = _armSideR * uWave;
+              float _wz = (1.18 + sin(uAnimTime * 7.2) * 0.24) * _wMask;
               float _px = transformed.x - (-_shX);
               float _py = transformed.y - _shY;
               float _cw = cos(_wz), _sw = sin(_wz);
               transformed.x = -_shX + (_px * _cw + _py * _sw);
-              transformed.y = _shY + (-_px * _sw + _py * _cw);
+              transformed.y = _shY  + (-_px * _sw + _py * _cw);
             }
           }
 
-          // 4) Subtle torso counter-twist & lively head sway
-          float _twist = sin(uPhase) * 0.08 * _move * smoothstep(0.32, 0.68, _ny)
-                       + sin(uAnimTime * 1.1) * 0.04 * (1.0 - _move) * smoothstep(0.66, 0.88, _ny)
-                       + uWave * 0.08 * smoothstep(0.62, 0.84, _ny);
+          // === TORSO BREATHING, COUNTER-TWIST & SPRINT LEAN ===
+          float _breath = sin(uAnimTime * 2.4) * (1.0 - _move * 0.45);
+          float _chestW = smoothstep(0.36, 0.50, _ny) * smoothstep(0.76, 0.56, _ny);
+          transformed.xz += vec2(_nx, _nz) * _sz.xz * 0.009 * _breath * _chestW;
+
+          float _twist = -sin(_phL) * mix(0.06, 0.14, uRun) * _move * smoothstep(0.32, 0.66, _ny)
+                       + sin(uAnimTime * 1.1) * 0.04 * (1.0 - _move) * smoothstep(0.76, 0.92, _ny)
+                       + uWave * 0.07 * smoothstep(0.72, 0.90, _ny);
           float _ct = cos(_twist), _st = sin(_twist);
           transformed.xz = vec2(transformed.x * _ct - transformed.z * _st, transformed.x * _st + transformed.z * _ct);
 
-          // 5) Forward dynamic lean when walking / running
-          float _lean = (uWalk * 0.05 + uRun * 0.13) * smoothstep(0.35, 0.90, _ny);
-          transformed.z += _lean * (transformed.y - _hipY) * 0.45;
+          float _lean = (uWalk * 0.06 + uRun * 0.18) * smoothstep(0.34, 0.88, _ny);
+          transformed.z += _lean * max(0.0, transformed.y - _hipY) * 0.52;
         }`
       );
   };
-  mat.customProgramCacheKey = () => 'tinyverse_proc_anim_v1';
+  mat.customProgramCacheKey = () => 'tinyverse_fk_anim_v2';
   mat.needsUpdate = true;
 }
 
@@ -554,6 +619,7 @@ document.querySelectorAll('[data-cam]').forEach(b => {
     autoSpin = false; document.getElementById('btn-spin').classList.remove('active');
     const c = b.dataset.cam;
     if (c === 'front') { camera.position.set(0.2, 1.32, 3.6); controls.target.set(0, 0.95, 0); }
+    if (c === 'side')  { camera.position.set(3.5, 1.15, 0.25); controls.target.set(0, 0.85, 0); }
     if (c === 'face')  { camera.position.set(0.08, 1.54, 1.72); controls.target.set(0, 1.46, 0); }
     if (c === 'back')  { camera.position.set(-0.2, 1.32, -3.6); controls.target.set(0, 0.95, 0); }
     controls.update();
