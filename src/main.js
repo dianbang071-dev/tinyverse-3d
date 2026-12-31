@@ -357,8 +357,17 @@ function attachProceduralAnimator(mat, localBox) {
           float _shX    = _sz.x * 0.26;
           float _hipZ   = uBoxMin.z + _sz.z * 0.58; // leg center Z (avoids shifting backpack)
 
-          // Clean leg split mask (legs are completely separated below ny = 0.28)
-          float _isLeg = smoothstep(0.36, 0.28, _ny);
+          // === MUTUALLY EXCLUSIVE ARM MASKS (safe outside belt pouch & shorts pocket) ===
+          // Zeno's belt pouch & shorts pocket sit inside |nx| < 0.49; keep arms outside that boundary
+          // with natural rigid angles so gloves never tear against the hip or pockets.
+          float _armFront = smoothstep(-0.22, -0.02, _nz);
+          float _armYMask = smoothstep(0.32, 0.36, _ny) * smoothstep(0.69, 0.62, _ny);
+          float _armSideL = smoothstep(0.50, 0.60, _nx) * _armYMask * _armFront;   // viewer right (+X)
+          float _armSideR = smoothstep(-0.50, -0.60, _nx) * _armYMask * _armFront; // viewer left (-X)
+          float _anyArm   = clamp(_armSideL + _armSideR, 0.0, 1.0);
+
+          // Clean leg split mask — strictly EXCLUDE arm/glove vertices so no vertex is double-transformed!
+          float _isLeg = smoothstep(0.34, 0.27, _ny) * (1.0 - _anyArm);
           float _sideL = smoothstep(-0.02, 0.06, _nx); // +X character LEFT leg
           float _sideR = 1.0 - _sideL;                 // -X character RIGHT leg
 
@@ -413,65 +422,101 @@ function attachProceduralAnimator(mat, localBox) {
             transformed.z = _hipZ + (_dy * _sa + _dz * _ca);
           }
 
-          // === FORWARD KINEMATICS: ARMS (Elbow -> Shoulder, excluding backpack behind z) ===
-          float _armFront = smoothstep(-0.22, 0.08, _nz);
-          float _armYMask = smoothstep(0.32, 0.40, _ny) * smoothstep(0.68, 0.58, _ny);
-          float _armSideL = smoothstep(0.38, 0.58, _nx) * _armYMask * _armFront;   // viewer right
-          float _armSideR = smoothstep(-0.38, -0.58, _nx) * _armYMask * _armFront; // viewer left
-          float _elbowMask = smoothstep(0.52, 0.44, _ny);
-          float _armZ = uBoxMin.z + _sz.z * 0.56;
+          // === FORWARD KINEMATICS: ARMS (Clean tear-free LBS blend) ===
+          float _elbowMask = smoothstep(0.51, 0.45, _ny);
+          float _armZ = uBoxMin.z + _sz.z * 0.57;
+          float _elbowZ = uBoxMin.z + _sz.z * 0.58;
 
           // Left arm (+X) swings opposite left leg
           if (_armSideL > 0.001) {
-            // Elbow bend FORWARD (keeps forearm bent naturally while running!)
-            float _eAng = -(uWalk * 0.34 + uRun * 1.15 + uJump * 0.55) * _elbowMask * _armSideL;
-            float _dye = transformed.y - _elbowY, _dze = transformed.z - _armZ;
-            float _ce = cos(_eAng), _se = sin(_eAng);
-            transformed.y = _elbowY + (_dye * _ce - _dze * _se);
-            transformed.z = _armZ   + (_dye * _se + _dze * _ce);
+            vec3 _pL = transformed;
 
-            // Shoulder swing
-            float _sAng = (sin(_phL) * mix(0.42, 0.85, uRun) * _move - uJump * 0.72) * _armSideL;
-            float _dys = transformed.y - _shY, _dzs = transformed.z - _armZ;
-            float _cs = cos(_sAng), _ss = sin(_sAng);
-            transformed.y = _shY  + (_dys * _cs - _dzs * _ss);
-            transformed.z = _armZ + (_dys * _ss + _dzs * _cs);
-          }
-
-          // Right arm (-X) swings opposite right leg + natural ELBOW-PIVOTED Wave!
-          if (_armSideR > 0.001) {
-            float _eAng = -(uWalk * 0.34 + uRun * 1.15 + uJump * 0.55) * _elbowMask * _armSideR;
-            float _dye = transformed.y - _elbowY, _dze = transformed.z - _armZ;
-            float _ce = cos(_eAng), _se = sin(_eAng);
-            transformed.y = _elbowY + (_dye * _ce - _dze * _se);
-            transformed.z = _armZ   + (_dye * _se + _dze * _ce);
-
-            float _sAng = (sin(_phR) * mix(0.42, 0.85, uRun) * _move - uJump * 0.72) * _armSideR;
-            float _dys = transformed.y - _shY, _dzs = transformed.z - _armZ;
-            float _cs = cos(_sAng), _ss = sin(_sAng);
-            transformed.y = _shY  + (_dys * _cs - _dzs * _ss);
-            transformed.z = _armZ + (_dys * _ss + _dzs * _cs);
-
-            // Friendly Wave: raise upper arm outward + wave forearm back & forth from elbow!
-            if (uWave > 0.001) {
-              float _wMask = _armSideR * uWave;
-              float _wz = (1.18 + sin(uAnimTime * 7.2) * 0.24) * _wMask;
-              float _px = transformed.x - (-_shX);
-              float _py = transformed.y - _shY;
-              float _cw = cos(_wz), _sw = sin(_wz);
-              transformed.x = -_shX + (_px * _cw + _py * _sw);
-              transformed.y = _shY  + (-_px * _sw + _py * _cw);
+            float _eAng = -(uWalk * 0.06 + uRun * 0.14 + uJump * 0.08);
+            if (abs(_eAng) > 0.001 && _elbowMask > 0.001) {
+              float _dye = _pL.y - _elbowY, _dze = _pL.z - _elbowZ;
+              float _ce = cos(_eAng), _se = sin(_eAng);
+              vec3 _pE = vec3(_pL.x, _elbowY + (_dye * _ce - _dze * _se), _elbowZ + (_dye * _se + _dze * _ce));
+              _pL = mix(_pL, _pE, _elbowMask);
             }
+
+            float _sAng = sin(_phL) * mix(0.18, 0.28, uRun) * _move - uJump * 0.10;
+            if (abs(_sAng) > 0.001) {
+              float _dys = _pL.y - _shY, _dzs = _pL.z - _armZ;
+              float _cs = cos(_sAng), _ss = sin(_sAng);
+              _pL.y = _shY  + (_dys * _cs - _dzs * _ss);
+              _pL.z = _armZ + (_dys * _ss + _dzs * _cs);
+            }
+
+            if (uJump > 0.001) {
+              float _jz = -0.14 * uJump;
+              float _px = _pL.x - _shX, _py = _pL.y - _shY;
+              float _cj = cos(_jz), _sj = sin(_jz);
+              _pL.x = _shX + (_px * _cj + _py * _sj);
+              _pL.y = _shY + (-_px * _sj + _py * _cj);
+            }
+
+            transformed = mix(transformed, _pL, _armSideL);
           }
 
-          // === TORSO BREATHING, COUNTER-TWIST & SPRINT LEAN ===
+          // Right arm (-X) swings opposite right leg + gentle tear-free Wave
+          if (_armSideR > 0.001) {
+            vec3 _pR = transformed;
+
+            float _eAng = -(uWalk * 0.06 + uRun * 0.14 + uJump * 0.08);
+            if (abs(_eAng) > 0.001 && _elbowMask > 0.001) {
+              float _dye = _pR.y - _elbowY, _dze = _pR.z - _elbowZ;
+              float _ce = cos(_eAng), _se = sin(_eAng);
+              vec3 _pE = vec3(_pR.x, _elbowY + (_dye * _ce - _dze * _se), _elbowZ + (_dye * _se + _dze * _ce));
+              _pR = mix(_pR, _pE, _elbowMask);
+            }
+
+            float _sAng = sin(_phR) * mix(0.18, 0.28, uRun) * _move - uJump * 0.10;
+            if (abs(_sAng) > 0.001) {
+              float _dys = _pR.y - _shY, _dzs = _pR.z - _armZ;
+              float _cs = cos(_sAng), _ss = sin(_sAng);
+              _pR.y = _shY  + (_dys * _cs - _dzs * _ss);
+              _pR.z = _armZ + (_dys * _ss + _dzs * _cs);
+            }
+
+            if (uJump > 0.001) {
+              float _jz = 0.14 * uJump;
+              float _px = _pR.x - (-_shX), _py = _pR.y - _shY;
+              float _cj = cos(_jz), _sj = sin(_jz);
+              _pR.x = -_shX + (_px * _cj + _py * _sj);
+              _pR.y = _shY  + (-_px * _sj + _py * _cj);
+            }
+
+            // Friendly Greeting Wave (gentle raise kept within static-mesh seam limit)
+            if (uWave > 0.001) {
+              float _wz = 0.26 + sin(uAnimTime * 6.5) * 0.10;
+              float _px = _pR.x - (-_shX), _py = _pR.y - _shY;
+              float _cw = cos(_wz), _sw = sin(_wz);
+              vec3 _pW = vec3(-_shX + (_px * _cw + _py * _sw), _shY + (-_px * _sw + _py * _cw), _pR.z);
+              _pR = mix(_pR, _pW, uWave);
+            }
+
+            transformed = mix(transformed, _pR, _armSideR);
+          }
+
+          // === TORSO BREATHING, COUNTER-TWIST, HEAD NOD & SPRINT LEAN ===
           float _breath = sin(uAnimTime * 2.4) * (1.0 - _move * 0.45);
           float _chestW = smoothstep(0.36, 0.50, _ny) * smoothstep(0.76, 0.56, _ny);
           transformed.xz += vec2(_nx, _nz) * _sz.xz * 0.009 * _breath * _chestW;
 
+          // Friendly head nod during Wave greeting
+          if (uWave > 0.001) {
+            float _headW = smoothstep(0.72, 0.84, _ny);
+            float _nod = sin(uAnimTime * 3.8) * 0.08 * uWave * _headW;
+            float _hy = uBoxMin.y + _sz.y * 0.74;
+            float _dyh = transformed.y - _hy, _dzh = transformed.z;
+            float _ch = cos(_nod), _sh = sin(_nod);
+            transformed.y = _hy + (_dyh * _ch - _dzh * _sh);
+            transformed.z = _dyh * _sh + _dzh * _ch;
+          }
+
           float _twist = -sin(_phL) * mix(0.06, 0.14, uRun) * _move * smoothstep(0.32, 0.66, _ny)
                        + sin(uAnimTime * 1.1) * 0.04 * (1.0 - _move) * smoothstep(0.76, 0.92, _ny)
-                       + uWave * 0.07 * smoothstep(0.72, 0.90, _ny);
+                       + uWave * (0.09 + sin(uAnimTime * 3.2) * 0.04) * smoothstep(0.68, 0.90, _ny);
           float _ct = cos(_twist), _st = sin(_twist);
           transformed.xz = vec2(transformed.x * _ct - transformed.z * _st, transformed.x * _st + transformed.z * _ct);
 
@@ -480,7 +525,7 @@ function attachProceduralAnimator(mat, localBox) {
         }`
       );
   };
-  mat.customProgramCacheKey = () => 'tinyverse_fk_anim_v2';
+  mat.customProgramCacheKey = () => 'tinyverse_fk_anim_v6';
   mat.needsUpdate = true;
 }
 
@@ -619,7 +664,7 @@ document.querySelectorAll('[data-cam]').forEach(b => {
     autoSpin = false; document.getElementById('btn-spin').classList.remove('active');
     const c = b.dataset.cam;
     if (c === 'front') { camera.position.set(0.2, 1.32, 3.6); controls.target.set(0, 0.95, 0); }
-    if (c === 'side')  { camera.position.set(3.5, 1.15, 0.25); controls.target.set(0, 0.85, 0); }
+    if (c === 'side')  { camera.position.set(4.05, 1.18, 0.25); controls.target.set(0, 0.90, 0); }
     if (c === 'face')  { camera.position.set(0.08, 1.54, 1.72); controls.target.set(0, 1.46, 0); }
     if (c === 'back')  { camera.position.set(-0.2, 1.32, -3.6); controls.target.set(0, 0.95, 0); }
     controls.update();
@@ -699,7 +744,7 @@ function animate() {
     updateProceduralUniforms(dt, tw, tr, tj, tv);
     if (currentModel && isStaticModel) {
       const bob = (tw || tr) ? Math.abs(Math.sin(animBlend.phase)) * (tr ? 0.14 : 0.08)
-                : tj ? (0.35 + Math.abs(Math.sin(t * 4.0)) * 0.25)
+                : tj ? (0.14 + Math.abs(Math.sin(t * 4.0)) * 0.14)
                 : Math.sin(t * 2.4) * 0.014;
       currentModel.position.y = baseOffsetY + bob;
     }
