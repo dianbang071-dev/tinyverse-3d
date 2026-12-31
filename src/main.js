@@ -315,7 +315,16 @@ function clearCurrentModel() {
   mixer = null; actions = {}; activeAction = null; baseOffsetY = 0; procUniforms = [];
 }
 
-function attachProceduralAnimator(mat, localBox) {
+// Exact measured T-Pose joint profiles for all 4 heroes
+const CHAR_RIGS = {
+  zeno:  { shY: 0.652, armZ: 0.525, hipZ: 0.550, shX: 0.165, elX: 0.285, armX0: 0.28, armX1: 0.35, armYLo: 0.565, armYLo1: 0.600, armYHi1: 0.695, armYHi: 0.730, bpZ0: -0.28, bpZ1: -0.06, outerX0: 0.36, outerX1: 0.46 },
+  luna:  { shY: 0.683, armZ: 0.521, hipZ: 0.523, shX: 0.165, elX: 0.285, armX0: 0.28, armX1: 0.35, armYLo: 0.595, armYLo1: 0.630, armYHi1: 0.725, armYHi: 0.760, bpZ0: -0.28, bpZ1: -0.06, outerX0: 0.36, outerX1: 0.46 },
+  bruno: { shY: 0.681, armZ: 0.569, hipZ: 0.640, shX: 0.210, elX: 0.320, armX0: 0.34, armX1: 0.42, armYLo: 0.585, armYLo1: 0.620, armYHi1: 0.740, armYHi: 0.775, bpZ0: -0.28, bpZ1: -0.04, outerX0: 0.46, outerX1: 0.54 },
+  mika:  { shY: 0.690, armZ: 0.580, hipZ: 0.552, shX: 0.165, elX: 0.285, armX0: 0.30, armX1: 0.38, armYLo: 0.620, armYLo1: 0.655, armYHi1: 0.725, armYHi: 0.755, bpZ0: -0.26, bpZ1: -0.04, outerX0: 0.48, outerX1: 0.56 }
+};
+
+function attachProceduralAnimator(mat, localBox, rigId = 'zeno') {
+  const rig = CHAR_RIGS[rigId] || CHAR_RIGS.zeno;
   const u = {
     uAnimTime: { value: 0 },
     uPhase: { value: 0 },
@@ -324,7 +333,11 @@ function attachProceduralAnimator(mat, localBox) {
     uJump: { value: 0 },
     uWave: { value: 0 },
     uBoxMin: { value: localBox.min.clone() },
-    uBoxMax: { value: localBox.max.clone() }
+    uBoxMax: { value: localBox.max.clone() },
+    uRigA: { value: new THREE.Vector4(rig.shY, rig.armZ, rig.hipZ, rig.shX) },
+    uRigB: { value: new THREE.Vector4(rig.elX, rig.armX0, rig.armX1, rig.outerX0) },
+    uRigY: { value: new THREE.Vector4(rig.armYLo, rig.armYLo1, rig.armYHi1, rig.armYHi) },
+    uRigZ: { value: new THREE.Vector4(rig.bpZ0, rig.bpZ1, rig.outerX1, 0) }
   };
   procUniforms.push(u);
 
@@ -335,7 +348,8 @@ function attachProceduralAnimator(mat, localBox) {
         '#include <common>',
         `#include <common>
         uniform float uAnimTime, uPhase, uWalk, uRun, uJump, uWave;
-        uniform vec3 uBoxMin, uBoxMax;`
+        uniform vec3 uBoxMin, uBoxMax;
+        uniform vec4 uRigA, uRigB, uRigY, uRigZ;`
       )
       .replace(
         '#include <begin_vertex>',
@@ -348,25 +362,24 @@ function attachProceduralAnimator(mat, localBox) {
           float _nz = (_np.z - 0.5) * 2.0; // -1 back .. +1 front
           float _move = clamp(uWalk + uRun, 0.0, 1.0);
 
-          // Joint pivots measured directly from Zeno.T-Pose.glb (1.85 x 1.90 x 0.66)
+          // Per-character joint pivots measured directly from each T-Pose GLB
           float _ankleY = uBoxMin.y + _sz.y * 0.085;
           float _kneeY  = uBoxMin.y + _sz.y * 0.220;
           float _hipY   = uBoxMin.y + _sz.y * 0.355;
-          float _hipZ   = uBoxMin.z + _sz.z * 0.550; // leg center Z
+          float _hipZ   = uBoxMin.z + _sz.z * uRigA.z;
 
-          // T-Pose horizontal arm pivots (isolated outside |nx| > 0.31, ny = 0.60..0.71)
-          float _shY    = uBoxMin.y + _sz.y * 0.652;
-          float _shX    = _sz.x * 0.165; // |nx| = 0.33
-          float _elX    = _sz.x * 0.285; // |nx| = 0.57
-          float _armZ   = uBoxMin.z + _sz.z * 0.525; // nz = +0.05
+          // T-Pose horizontal arm pivots
+          float _shY    = uBoxMin.y + _sz.y * uRigA.x;
+          float _shX    = _sz.x * uRigA.w;
+          float _elX    = _sz.x * uRigB.x;
+          float _armZ   = uBoxMin.z + _sz.z * uRigA.y;
 
-          // === T-POSE ARMS MASK (100% separated from torso, belt pouch, shorts & backpack) ===
-          // Exclude backpack ONLY near the torso (|nx| < 0.46); outside that, 100% of vertices
-          // belong to the arm/wrist/glove — including the back edge of the glove cuff!
-          float _armYMask = mix(smoothstep(0.565, 0.600, _ny) * smoothstep(0.730, 0.695, _ny), 1.0, smoothstep(0.42, 0.50, abs(_nx)));
-          float _armFront = mix(smoothstep(-0.28, -0.06, _nz), 1.0, smoothstep(0.36, 0.46, abs(_nx)));
-          float _armSideL = smoothstep(0.28, 0.35, _nx) * _armYMask * _armFront;   // character LEFT (+X)
-          float _armSideR = smoothstep(-0.28, -0.35, _nx) * _armYMask * _armFront; // character RIGHT (-X)
+          // === T-POSE ARMS MASK (100% separated from torso, belt pouch, skirt, shorts & backpack) ===
+          float _isOuter = smoothstep(uRigB.w, uRigZ.z, abs(_nx));
+          float _armYMask = mix(smoothstep(uRigY.x, uRigY.y, _ny) * smoothstep(uRigY.w, uRigY.z, _ny), 1.0, _isOuter);
+          float _armFront = mix(smoothstep(uRigZ.x, uRigZ.y, _nz), 1.0, _isOuter);
+          float _armSideL = smoothstep(uRigB.y, uRigB.z, _nx) * _armYMask * _armFront;   // character LEFT (+X)
+          float _armSideR = smoothstep(-uRigB.y, -uRigB.z, _nx) * _armYMask * _armFront; // character RIGHT (-X)
 
           // === LEG MASKS & 2-BONE FK (Ankle -> Knee -> Hip) ===
           float _isLeg = smoothstep(0.365, 0.295, _ny);
@@ -528,11 +541,11 @@ function attachProceduralAnimator(mat, localBox) {
         }`
       );
   };
-  mat.customProgramCacheKey = () => 'tinyverse_tpose_fk_v2';
+  mat.customProgramCacheKey = () => 'tinyverse_tpose_fk_v3';
   mat.needsUpdate = true;
 }
 
-function attachLoadedGLTF(gltf, label) {
+function attachLoadedGLTF(gltf, label, rigId = 'zeno') {
   clearCurrentModel();
   const root = gltf.scene;
   const box = new THREE.Box3().setFromObject(root);
@@ -555,7 +568,7 @@ function attachLoadedGLTF(gltf, label) {
         if (obj.material.map) obj.material.map.anisotropy = 8;
         if (!hasRig && obj.geometry) {
           obj.geometry.computeBoundingBox();
-          attachProceduralAnimator(obj.material, obj.geometry.boundingBox);
+          attachProceduralAnimator(obj.material, obj.geometry.boundingBox, rigId);
         }
       }
     }
@@ -580,11 +593,11 @@ function attachLoadedGLTF(gltf, label) {
   ov.classList.add('done');
 }
 
-function loadCharacterURL(url, label) {
+function loadCharacterURL(url, label, rigId = 'zeno') {
   document.getElementById('model-status').textContent = `Memuat ${label}...`;
   gltfLoader.load(
     url,
-    gltf => attachLoadedGLTF(gltf, label),
+    gltf => attachLoadedGLTF(gltf, label, rigId),
     xhr => {
       if (xhr.total) document.getElementById('loading-text').textContent = `Memuat ${label}... ${Math.round(xhr.loaded / xhr.total * 100)}%`;
     },
@@ -646,7 +659,7 @@ document.querySelectorAll('#char-bar button').forEach(b => {
     document.querySelectorAll('#char-bar button').forEach(x => x.classList.remove('active'));
     b.classList.add('active');
     const id = b.dataset.char;
-    loadCharacterURL(`./assets/models/${id}.glb`, id.toUpperCase());
+    loadCharacterURL(`./assets/models/${id}.glb`, id.toUpperCase(), id);
   };
 });
 
