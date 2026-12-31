@@ -306,10 +306,111 @@ let activeAction = null;
 let baseScale = 1;
 let baseOffsetY = 0;
 let isStaticModel = true;
+let procUniforms = [];
+let previewPose = 'idle';
+const animBlend = { walk: 0, run: 0, jump: 0, wave: 0, phase: 0 };
 
 function clearCurrentModel() {
   if (currentModel) { playerRoot.remove(currentModel); currentModel = null; }
-  mixer = null; actions = {}; activeAction = null; baseOffsetY = 0;
+  mixer = null; actions = {}; activeAction = null; baseOffsetY = 0; procUniforms = [];
+}
+
+function attachProceduralAnimator(mat, localBox) {
+  const u = {
+    uAnimTime: { value: 0 },
+    uPhase: { value: 0 },
+    uWalk: { value: 0 },
+    uRun: { value: 0 },
+    uJump: { value: 0 },
+    uWave: { value: 0 },
+    uBoxMin: { value: localBox.min.clone() },
+    uBoxMax: { value: localBox.max.clone() }
+  };
+  procUniforms.push(u);
+
+  mat.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, u);
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uAnimTime, uPhase, uWalk, uRun, uJump, uWave;
+        uniform vec3 uBoxMin, uBoxMax;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        {
+          vec3 _sz = max(uBoxMax - uBoxMin, vec3(0.001));
+          vec3 _np = (transformed - uBoxMin) / _sz;
+          float _nx = (_np.x - 0.5) * 2.0; // -1 left .. +1 right
+          float _ny = _np.y;               // 0 soles .. 1 head top
+          float _nz = (_np.z - 0.5) * 2.0; // -1 back .. +1 front
+          float _move = clamp(uWalk + uRun, 0.0, 1.0);
+          float _amp = mix(0.28, 0.52, uRun);
+
+          // 1) Gentle alive breathing (chest expansion + subtle head sway)
+          float _breath = sin(uAnimTime * 2.4) * (1.0 - _move * 0.4);
+          float _chestW = smoothstep(0.36, 0.52, _ny) * smoothstep(0.76, 0.56, _ny);
+          transformed.xz += vec2(_nx, _nz) * _sz.xz * 0.009 * _breath * _chestW;
+
+          // 2) Legs swinging smoothly from hip pivot (_ny < 0.39)
+          float _legMask = smoothstep(0.41, 0.25, _ny);
+          float _hipY = uBoxMin.y + _sz.y * 0.40;
+          float _sideR = smoothstep(-0.08, 0.08, _nx);
+          float _sideL = 1.0 - _sideR;
+          float _lAng = sin(uPhase) * _amp * _move * (_sideR - _sideL);
+          // Slight knee tuck on jump
+          _lAng -= uJump * 0.42;
+          float _dyL = transformed.y - _hipY;
+          float _cl = cos(_lAng * _legMask);
+          float _sl = sin(_lAng * _legMask);
+          float _nyL = _dyL * _cl - transformed.z * _sl;
+          float _nzL = _dyL * _sl + transformed.z * _cl;
+          transformed.y = _hipY + _nyL;
+          transformed.z = _nzL;
+
+          // 3) Arms swinging naturally opposite the legs (0.38 < _ny < 0.72, outer |nx|)
+          float _armYMask = smoothstep(0.34, 0.44, _ny) * smoothstep(0.74, 0.62, _ny);
+          float _armSideL = smoothstep(-0.36, -0.58, _nx);
+          float _armSideR = smoothstep(0.36, 0.58, _nx);
+          float _shY = uBoxMin.y + _sz.y * 0.65;
+          float _shX = _sz.x * 0.26;
+          // Left arm swing
+          if (_armSideL > 0.001) {
+            float _aaL = (-sin(uPhase) * _amp * 0.85 * _move - uJump * 0.65) * _armSideL * _armYMask;
+            float _dyA = transformed.y - _shY;
+            float _ca = cos(_aaL), _sa = sin(_aaL);
+            transformed.y = _shY + (_dyA * _ca - transformed.z * _sa);
+            transformed.z = _dyA * _sa + transformed.z * _ca;
+          }
+          // Right arm swing + friendly Wave!
+          if (_armSideR > 0.001) {
+            float _waveRaise = uWave * (0.95 + sin(uAnimTime * 8.5) * 0.16);
+            float _aaR = (sin(uPhase) * _amp * 0.85 * _move - uJump * 0.65 - _waveRaise) * _armSideR * _armYMask;
+            float _dyA = transformed.y - _shY;
+            float _ca = cos(_aaR), _sa = sin(_aaR);
+            transformed.y = _shY + (_dyA * _ca - transformed.z * _sa);
+            transformed.z = _dyA * _sa + transformed.z * _ca;
+            float _waveSide = sin(uAnimTime * 8.5) * 0.05 * _sz.x * uWave * _armSideR * _armYMask;
+            transformed.x += _waveSide;
+          }
+
+          // 4) Subtle torso counter-twist & lively head sway
+          float _twist = sin(uPhase) * 0.08 * _move * smoothstep(0.32, 0.68, _ny)
+                       + sin(uAnimTime * 1.1) * 0.04 * (1.0 - _move) * smoothstep(0.66, 0.88, _ny)
+                       + uWave * 0.08 * smoothstep(0.62, 0.84, _ny);
+          float _ct = cos(_twist), _st = sin(_twist);
+          transformed.xz = vec2(transformed.x * _ct - transformed.z * _st, transformed.x * _st + transformed.z * _ct);
+
+          // 5) Forward dynamic lean when walking / running
+          float _lean = (uWalk * 0.05 + uRun * 0.13) * smoothstep(0.35, 0.90, _ny);
+          transformed.z += _lean * (transformed.y - _hipY) * 0.45;
+        }`
+      );
+  };
+  mat.customProgramCacheKey = () => 'tinyverse_proc_anim_v1';
+  mat.needsUpdate = true;
 }
 
 function attachLoadedGLTF(gltf, label) {
@@ -325,6 +426,7 @@ function attachLoadedGLTF(gltf, label) {
   root.scale.setScalar(s);
   root.position.set(-center.x * s, baseOffsetY, -center.z * s);
 
+  const hasRig = gltf.animations && gltf.animations.length > 0;
   root.traverse(obj => {
     if (obj.isMesh) {
       obj.castShadow = true;
@@ -332,6 +434,10 @@ function attachLoadedGLTF(gltf, label) {
       if (obj.material) {
         obj.material.envMapIntensity = 0.85;
         if (obj.material.map) obj.material.map.anisotropy = 8;
+        if (!hasRig && obj.geometry) {
+          obj.geometry.computeBoundingBox();
+          attachProceduralAnimator(obj.material, obj.geometry.boundingBox);
+        }
       }
     }
   });
@@ -339,7 +445,7 @@ function attachLoadedGLTF(gltf, label) {
   playerRoot.add(root);
   currentModel = root;
 
-  if (gltf.animations && gltf.animations.length > 0) {
+  if (hasRig) {
     isStaticModel = false;
     mixer = new THREE.AnimationMixer(root);
     gltf.animations.forEach(clip => { actions[clip.name.toLowerCase()] = mixer.clipAction(clip); });
@@ -348,7 +454,7 @@ function attachLoadedGLTF(gltf, label) {
     document.getElementById('model-status').textContent = `${label} • Rigged (${gltf.animations.length} klip animasi)`;
   } else {
     isStaticModel = true;
-    document.getElementById('model-status').textContent = `${label} • High-Poly Loaded!`;
+    document.getElementById('model-status').textContent = `${label} • High-Poly + Auto-Animasi GPU`;
   }
 
   const ov = document.getElementById('loading-overlay');
@@ -425,6 +531,15 @@ document.querySelectorAll('#char-bar button').forEach(b => {
   };
 });
 
+document.querySelectorAll('#pose-bar button').forEach(b => {
+  b.onclick = () => {
+    document.querySelectorAll('#pose-bar button').forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+    previewPose = b.dataset.pose;
+    if (mode !== 'studio') setMode('studio');
+  };
+});
+
 document.querySelectorAll('[data-cam]').forEach(b => {
   b.onclick = () => {
     document.querySelectorAll('[data-cam]').forEach(x => x.classList.remove('active'));
@@ -477,6 +592,24 @@ window.addEventListener('resize', () => {
 const clock = new THREE.Clock();
 let t = 0;
 
+function updateProceduralUniforms(dt, targetWalk, targetRun, targetJump, targetWave) {
+  const lerpK = Math.min(1, dt * 8.5);
+  animBlend.walk += (targetWalk - animBlend.walk) * lerpK;
+  animBlend.run  += (targetRun  - animBlend.run)  * lerpK;
+  animBlend.jump += (targetJump - animBlend.jump) * lerpK;
+  animBlend.wave += (targetWave - animBlend.wave) * lerpK;
+  const speed = 7.2 * animBlend.walk + 11.8 * animBlend.run;
+  animBlend.phase += dt * speed;
+  for (const u of procUniforms) {
+    u.uAnimTime.value = t;
+    u.uPhase.value = animBlend.phase;
+    u.uWalk.value = animBlend.walk;
+    u.uRun.value = animBlend.run;
+    u.uJump.value = animBlend.jump;
+    u.uWave.value = animBlend.wave;
+  }
+}
+
 function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(0.05, clock.getDelta());
@@ -487,8 +620,16 @@ function animate() {
 
   if (mode === 'studio') {
     if (autoSpin) playerRoot.rotation.y += dt * 0.55;
+    const tw = previewPose === 'walk' ? 1 : 0;
+    const tr = previewPose === 'run'  ? 1 : 0;
+    const tj = previewPose === 'jump' ? 1 : 0;
+    const tv = previewPose === 'wave' ? 1 : 0;
+    updateProceduralUniforms(dt, tw, tr, tj, tv);
     if (currentModel && isStaticModel) {
-      currentModel.position.y = baseOffsetY + Math.sin(t * 2.2) * 0.015;
+      const bob = (tw || tr) ? Math.abs(Math.sin(animBlend.phase)) * (tr ? 0.14 : 0.08)
+                : tj ? (0.35 + Math.abs(Math.sin(t * 4.0)) * 0.25)
+                : Math.sin(t * 2.4) * 0.014;
+      currentModel.position.y = baseOffsetY + bob;
     }
   } else {
     let ix = gp.mx, iz = gp.mz;
@@ -515,12 +656,14 @@ function animate() {
     playerPos.y += playerVelY * dt;
     if (playerPos.y <= 0) { playerPos.y = 0; playerVelY = 0; grounded = true; }
 
+    const isMoving = mag > 0.05 && grounded;
+    updateProceduralUniforms(dt, isMoving && !sprint ? 1 : 0, isMoving && sprint ? 1 : 0, !grounded ? 1 : 0, 0);
+
     playerRoot.position.copy(playerPos);
     playerRoot.rotation.y = playerYaw;
     if (currentModel && isStaticModel) {
-      const bob = mag > 0.05 && grounded ? Math.abs(Math.sin(t * (sprint ? 12 : 8.5))) * 0.14 : Math.sin(t * 2.2) * 0.015;
+      const bob = isMoving ? Math.abs(Math.sin(animBlend.phase)) * (sprint ? 0.14 : 0.08) : Math.sin(t * 2.4) * 0.014;
       currentModel.position.y = baseOffsetY + bob;
-      currentModel.rotation.x = mag > 0.05 ? (sprint ? 0.12 : 0.06) : 0;
     }
 
     // Collect stars
