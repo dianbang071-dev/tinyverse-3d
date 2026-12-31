@@ -285,7 +285,8 @@ const ROOM_COLLIDERS = [
 ];
 let activeColliders = ROOM_COLLIDERS;
 let roomBounds = { minX: -9.0, maxX: 9.0, minZ: -12.0, maxZ: 12.0 };
-const PLAYER_RADIUS = 0.55;
+const PLAY_SCALE = 0.28; // True Lilliputian scale: ~12 cm tall inside a 2.8 m bedroom!
+const PLAYER_RADIUS = 0.18;
 const customRoomGroup = new THREE.Group();
 roomGroup.add(customRoomGroup);
 
@@ -300,19 +301,19 @@ function resolveRoomCollision(pos, prevY, radius = PLAYER_RADIUS) {
   for (const c of activeColliders) {
     // Skip objects wholly above the player's reach when checking floor/push-out
     const minY = c.minY ?? 0;
-    if (prevY > c.topY + 0.5) {
+    if (prevY > c.topY + 0.3) {
       // Check if standing strictly above its horizontal footprint
       if (pos.x > c.minX - radius && pos.x < c.maxX + radius && pos.z > c.minZ - radius && pos.z < c.maxZ + radius) {
         if (c.topY > floorY) floorY = c.topY;
       }
       continue;
     }
-    if (minY > prevY + 1.85) continue; // overhead shelves/lamps above head
+    if (minY > prevY + 0.72) continue; // overhead shelves/lamps above tiny hero's head
 
     const eMinX = c.minX - radius, eMaxX = c.maxX + radius;
     const eMinZ = c.minZ - radius, eMaxZ = c.maxZ + radius;
-    const nearX = pos.x > eMinX - 0.15 && pos.x < eMaxX + 0.15;
-    const nearZ = pos.z > eMinZ - 0.15 && pos.z < eMaxZ + 0.15;
+    const nearX = pos.x > eMinX - 0.12 && pos.x < eMaxX + 0.12;
+    const nearZ = pos.z > eMinZ - 0.12 && pos.z < eMaxZ + 0.12;
     if (pos.x > eMinX && pos.x < eMaxX && pos.z > eMinZ && pos.z < eMaxZ) {
       if (prevY >= c.topY - 0.38) {
         if (c.topY > floorY) floorY = c.topY;
@@ -796,11 +797,14 @@ function setMode(m) {
   studioGroup.visible = (m === 'studio');
   roomGroup.visible = (m === 'play');
   if (m === 'studio') {
+    playerRoot.scale.setScalar(1.0);
     playerRoot.position.set(0, 0, 0); playerRoot.rotation.set(0, 0, 0);
     camera.position.set(0.35, 1.45, 3.6); controls.target.set(0, 0.95, 0);
   } else {
+    playerRoot.scale.setScalar(PLAY_SCALE);
     playerPos.set(0, 0, 2.2); playerYaw = Math.PI; playerRoot.position.copy(playerPos);
-    camera.position.set(0.4, 3.1, 6.2); controls.target.set(0, 1.35, 1.2);
+    camera.position.set(0.35, 1.35, 4.35); controls.target.set(0, 0.52, 2.2);
+    stars.forEach(s => { s.mesh.scale.setScalar(0.45); s.baseY = 0.45; });
   }
   controls.update();
 }
@@ -934,7 +938,7 @@ function animate() {
     if (keys.has('KeyD') || keys.has('ArrowRight')) ix += 1;
     const mag = Math.hypot(ix, iz);
     const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight') || gp.sprint;
-    const speed = sprint ? 6.8 : 4.2;
+    const speed = sprint ? 4.0 : 2.2;
 
     const prevY = playerPos.y;
     if (mag > 0.05) {
@@ -951,22 +955,21 @@ function animate() {
     const wantClimb = (keys.has('KeyE') || keys.has('Space') || gp.jump) && !!climbTarget;
 
     if (wantClimb) {
-      // Smooth wall-climb up any furniture face!
-      playerPos.y += 5.4 * dt;
+      // Smooth wall-climb up any giant furniture face!
+      playerPos.y += 3.4 * dt;
       playerVelY = 0;
       grounded = false;
-      // Face into the object being climbed
       playerYaw = Math.atan2(climbTarget.nx, climbTarget.nz);
-      // Auto-mantle neatly onto the top once hands reach the lip!
-      if (playerPos.y >= climbTarget.topY - 0.32) {
+      // Auto-mantle neatly onto the top once tiny hands reach the lip!
+      if (playerPos.y >= climbTarget.topY - 0.18) {
         playerPos.y = climbTarget.topY;
-        playerPos.x += climbTarget.nx * (PLAYER_RADIUS + 0.38);
-        playerPos.z += climbTarget.nz * (PLAYER_RADIUS + 0.38);
+        playerPos.x += climbTarget.nx * (PLAYER_RADIUS + 0.18);
+        playerPos.z += climbTarget.nz * (PLAYER_RADIUS + 0.18);
         grounded = true;
       }
     } else {
-      if ((keys.has('Space') || gp.jump) && grounded) { playerVelY = 9.8; grounded = false; }
-      playerVelY -= 19.5 * dt;
+      if ((keys.has('Space') || gp.jump) && grounded) { playerVelY = 6.2; grounded = false; }
+      playerVelY -= 18.5 * dt;
       playerPos.y += playerVelY * dt;
       if (playerPos.y <= groundY) {
         playerPos.y = groundY;
@@ -996,16 +999,16 @@ function animate() {
     stars.forEach(s => {
       if (s.collected) return;
       s.mesh.rotation.y += dt * 2.0;
-      s.mesh.position.y = (s.baseY ?? 1.0) + Math.sin(t * 3 + s.mesh.position.x) * 0.18;
-      if (s.mesh.position.distanceTo(playerPos.clone().add(new THREE.Vector3(0, 0.9, 0))) < 1.55) {
+      s.mesh.position.y = (s.baseY ?? 0.45) + Math.sin(t * 3 + s.mesh.position.x) * 0.10;
+      if (s.mesh.position.distanceTo(playerPos.clone().add(new THREE.Vector3(0, 0.30, 0))) < 0.85) {
         s.collected = true; s.mesh.visible = false; collectedCount++;
         document.getElementById('hud-stars').textContent = `⭐ Bintang Energi: ${collectedCount} / ${stars.length}`;
         if (collectedCount >= stars.length) document.getElementById('hud-portal').textContent = '🌀 Portal: TERBUKA!';
       }
     });
 
-    // Smooth chase camera follow target
-    controls.target.lerp(new THREE.Vector3(playerPos.x, playerPos.y + 1.2, playerPos.z), 0.1);
+    // Smooth low-angle chase camera follow target (makes furniture tower overhead!)
+    controls.target.lerp(new THREE.Vector3(playerPos.x, playerPos.y + 0.42, playerPos.z), 0.12);
   }
 
   portalRingGlow.rotation.z += dt * 1.4;
