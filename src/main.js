@@ -9,6 +9,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { buildAutoRiggedSkinnedMesh, createMoCapStyleClips } from './autoRig.js';
+import { toggleMusic, startMusic, playJumpSfx, playAttackSfx, playStarSfx, playClimbSfx } from './audio.js';
 
 const canvas = document.getElementById('app-canvas');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -353,6 +354,79 @@ function resolveRoomCollision(pos, prevY, radius = PLAYER_RADIUS) {
     }
   }
   return { floorY, climbTarget };
+}
+
+// === CAMERA ANTI-CLIPPING (Keeps camera inside walls & never behind furniture!) ===
+function resolveCameraCollision(camPos, targetPos) {
+  const wallPad = 0.35;
+  camPos.x = Math.max(roomBounds.minX + wallPad, Math.min(roomBounds.maxX - wallPad, camPos.x));
+  camPos.z = Math.max(roomBounds.minZ + wallPad, Math.min(roomBounds.maxZ - wallPad, camPos.z));
+  camPos.y = Math.max(0.24, Math.min(11.6, camPos.y));
+
+  // Segment from target -> camPos (slab intersection against every solid AABB)
+  const dx = camPos.x - targetPos.x;
+  const dy = camPos.y - targetPos.y;
+  const dz = camPos.z - targetPos.z;
+  let bestT = 1.0;
+
+  for (const c of activeColliders) {
+    const minY = c.minY ?? 0;
+    const maxY = c.topY;
+    const pad = 0.14;
+    const bMinX = c.minX - pad, bMaxX = c.maxX + pad;
+    const bMinY = minY - pad,   bMaxY = maxY + pad;
+    const bMinZ = c.minZ - pad, bMaxZ = c.maxZ + pad;
+
+    let tmin = 0.0, tmax = bestT;
+
+    // X slab
+    if (Math.abs(dx) < 1e-6) {
+      if (targetPos.x < bMinX || targetPos.x > bMaxX) continue;
+    } else {
+      let t1 = (bMinX - targetPos.x) / dx;
+      let t2 = (bMaxX - targetPos.x) / dx;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+      tmin = Math.max(tmin, t1);
+      tmax = Math.min(tmax, t2);
+      if (tmin > tmax) continue;
+    }
+    // Y slab
+    if (Math.abs(dy) < 1e-6) {
+      if (targetPos.y < bMinY || targetPos.y > bMaxY) continue;
+    } else {
+      let t1 = (bMinY - targetPos.y) / dy;
+      let t2 = (bMaxY - targetPos.y) / dy;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+      tmin = Math.max(tmin, t1);
+      tmax = Math.min(tmax, t2);
+      if (tmin > tmax) continue;
+    }
+    // Z slab
+    if (Math.abs(dz) < 1e-6) {
+      if (targetPos.z < bMinZ || targetPos.z > bMaxZ) continue;
+    } else {
+      let t1 = (bMinZ - targetPos.z) / dz;
+      let t2 = (bMaxZ - targetPos.z) / dz;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+      tmin = Math.max(tmin, t1);
+      tmax = Math.min(tmax, t2);
+      if (tmin > tmax) continue;
+    }
+
+    // Only pull in if the box genuinely blocks the view between hero and camera
+    if (tmin > 0.08 && tmin < bestT) {
+      bestT = tmin;
+    }
+  }
+
+  if (bestT < 0.999) {
+    const safeT = Math.max(0.28, bestT - 0.06);
+    camPos.set(
+      targetPos.x + dx * safeT,
+      Math.max(0.24, targetPos.y + dy * safeT),
+      targetPos.z + dz * safeT
+    );
+  }
 }
 
 // Glowing Blue Arched TINYVERSE Portal
@@ -738,7 +812,7 @@ function attachLoadedGLTF(gltf, label, rigId = 'zeno') {
       actions[k] = mixer.clipAction(clip);
     }
     playClip(previewPose, 0.01);
-    document.getElementById('model-status').textContent = `${label} • 17-Bone SkinnedMesh (5 klip)`;
+    document.getElementById('model-status').textContent = `${label} • 17-Bone SkinnedMesh (7 klip)`;
   } else {
     isStaticModel = true;
     document.getElementById('model-status').textContent = `${label} • Static Mesh`;
@@ -805,6 +879,10 @@ function setMode(m) {
     playerPos.set(0, 0, 2.2); playerYaw = Math.PI; playerRoot.position.copy(playerPos);
     camera.position.set(0.35, 1.35, 4.35); controls.target.set(0, 0.52, 2.2);
     stars.forEach(s => { s.mesh.scale.setScalar(0.45); s.baseY = 0.45; });
+    if (startMusic()) {
+      const mb = document.getElementById('btn-music');
+      if (mb) { mb.classList.add('active'); mb.textContent = '🎵 Musik ON'; }
+    }
   }
   controls.update();
 }
@@ -866,13 +944,25 @@ document.getElementById('btn-bloom').onclick = e => {
   bloomPass.enabled = bloomEnabled;
 };
 
+document.getElementById('btn-music').onclick = e => {
+  const on = toggleMusic();
+  e.target.classList.toggle('active', on);
+  e.target.textContent = on ? '🎵 Musik ON' : '🎵 Musik';
+};
+
 function pollGamepad() {
   const gps = navigator.getGamepads ? navigator.getGamepads() : [];
   const gp = gps.find(Boolean);
   document.getElementById('gp-status').textContent = gp ? `🎮 ${gp.id.slice(0, 20)}` : '🎮 Gamepad: -';
-  if (!gp) return { mx: 0, mz: 0, jump: false, sprint: false };
+  if (!gp) return { mx: 0, mz: 0, jump: false, sprint: false, attack: false };
   const dz = v => Math.abs(v) < 0.16 ? 0 : v;
-  return { mx: dz(gp.axes[0] || 0), mz: dz(gp.axes[1] || 0), jump: !!(gp.buttons[0]?.pressed), sprint: !!(gp.buttons[1]?.pressed || gp.buttons[5]?.pressed) };
+  return {
+    mx: dz(gp.axes[0] || 0),
+    mz: dz(gp.axes[1] || 0),
+    jump: !!(gp.buttons[0]?.pressed),
+    sprint: !!(gp.buttons[1]?.pressed || gp.buttons[5]?.pressed),
+    attack: !!(gp.buttons[2]?.pressed)
+  };
 }
 
 window.addEventListener('resize', () => {
@@ -953,6 +1043,7 @@ function animate() {
     }
     const { floorY: groundY, climbTarget } = resolveRoomCollision(playerPos, prevY);
     const wantClimb = (keys.has('KeyE') || keys.has('Space') || gp.jump) && !!climbTarget;
+    const wantAttack = (keys.has('KeyF') || gp.attack) && !wantClimb;
 
     if (wantClimb) {
       // Smooth wall-climb up any giant furniture face!
@@ -960,6 +1051,7 @@ function animate() {
       playerVelY = 0;
       grounded = false;
       playerYaw = Math.atan2(climbTarget.nx, climbTarget.nz);
+      playClimbSfx();
       // Auto-mantle neatly onto the top once tiny hands reach the lip!
       if (playerPos.y >= climbTarget.topY - 0.18) {
         playerPos.y = climbTarget.topY;
@@ -968,7 +1060,11 @@ function animate() {
         grounded = true;
       }
     } else {
-      if ((keys.has('Space') || gp.jump) && grounded) { playerVelY = 6.2; grounded = false; }
+      if ((keys.has('Space') || gp.jump) && grounded) {
+        playerVelY = 6.2;
+        grounded = false;
+        playJumpSfx();
+      }
       playerVelY -= 18.5 * dt;
       playerPos.y += playerVelY * dt;
       if (playerPos.y <= groundY) {
@@ -980,9 +1076,13 @@ function animate() {
       }
     }
 
+    if (wantAttack && (!activeAction || activeAction.getClip?.().name !== 'attack')) {
+      playAttackSfx();
+    }
+
     const isMoving = mag > 0.05 && grounded;
-    const playState = wantClimb ? 'run' : (!grounded ? 'jump' : (isMoving ? (sprint ? 'run' : 'walk') : 'idle'));
-    if (mixer) playClip(playState, wantClimb ? 0.14 : 0.18);
+    const playState = wantClimb ? 'climb' : (wantAttack ? 'attack' : (!grounded ? 'jump' : (isMoving ? (sprint ? 'run' : 'walk') : 'idle')));
+    if (mixer) playClip(playState, wantClimb || wantAttack ? 0.12 : 0.18);
     updateProceduralUniforms(dt, isMoving && !sprint ? 1 : 0, (isMoving && sprint) || wantClimb ? 1 : 0, !grounded && !wantClimb ? 1 : 0, 0);
 
     playerRoot.position.copy(playerPos);
@@ -1002,6 +1102,7 @@ function animate() {
       s.mesh.position.y = (s.baseY ?? 0.45) + Math.sin(t * 3 + s.mesh.position.x) * 0.10;
       if (s.mesh.position.distanceTo(playerPos.clone().add(new THREE.Vector3(0, 0.30, 0))) < 0.85) {
         s.collected = true; s.mesh.visible = false; collectedCount++;
+        playStarSfx();
         document.getElementById('hud-stars').textContent = `⭐ Bintang Energi: ${collectedCount} / ${stars.length}`;
         if (collectedCount >= stars.length) document.getElementById('hud-portal').textContent = '🌀 Portal: TERBUKA!';
       }
@@ -1013,6 +1114,9 @@ function animate() {
 
   portalRingGlow.rotation.z += dt * 1.4;
   controls.update();
+  if (mode === 'play') {
+    resolveCameraCollision(camera.position, controls.target);
+  }
   composer.render();
 }
 

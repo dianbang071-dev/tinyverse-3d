@@ -576,5 +576,160 @@ export function createMoCapStyleClips(hipsRestPos, height) {
   }
   const waveClip = new THREE.AnimationClip('wave', waveDur, waveTracks);
 
-  return { idle: idleClip, walk: walkClip, run: runClip, jump: jumpClip, wave: waveClip };
+  // === 6. CLIMB (0.95s loop — alternating hand-over-hand wall climb!) ===
+  const climbDur = 0.95;
+  const climbT = Array.from({ length: 17 }, (_, i) => (i / 16) * climbDur);
+  const climbTracks = [];
+  {
+    const hVals = [];
+    for (const t of climbT) {
+      const ph = (t / climbDur) * Math.PI * 2;
+      hVals.push(
+        hipsRestPos.x + Math.sin(ph) * height * 0.024,
+        hipsRestPos.y + Math.sin(2 * ph) * height * 0.020,
+        hipsRestPos.z
+      );
+    }
+    climbTracks.push(new THREE.VectorKeyframeTrack('Hips.position', climbT, hVals));
+    pushBoneTrack(climbTracks, 'Hips', climbT, t => {
+      const ph = (t / climbDur) * Math.PI * 2;
+      return [0.10, Math.sin(ph) * 0.08, Math.sin(ph) * 0.045];
+    });
+    pushBoneTrack(climbTracks, 'Spine', climbT, t => {
+      const ph = (t / climbDur) * Math.PI * 2;
+      return [0.08, -Math.sin(ph) * 0.08, -Math.sin(ph) * 0.03];
+    });
+    pushBoneTrack(climbTracks, 'Chest', climbT, t => {
+      const ph = (t / climbDur) * Math.PI * 2;
+      return [0.06, -Math.sin(ph) * 0.11, -Math.sin(ph) * 0.03];
+    });
+    pushBoneTrack(climbTracks, 'Head', climbT, t => {
+      const ph = (t / climbDur) * Math.PI * 2;
+      // Looking UP at the ledge being climbed
+      return [-0.30 + Math.sin(2 * ph) * 0.03, Math.sin(ph) * 0.06, 0];
+    });
+    // Left arm reaches UP & forward, pulls down alternating with right arm
+    pushBoneTrack(climbTracks, 'LeftUpperArm', climbT, t => {
+      const ph = (t / climbDur) * Math.PI * 2;
+      const reach = 0.5 + 0.5 * Math.sin(ph);
+      return [-1.05 - 0.35 * reach, 0, -(0.45 + 0.35 * (1 - reach))];
+    });
+    pushBoneTrack(climbTracks, 'LeftLowerArm', climbT, t => {
+      const ph = (t / climbDur) * Math.PI * 2;
+      const pull = 0.5 + 0.5 * Math.sin(ph + Math.PI);
+      return [0, -(0.45 + 0.80 * pull), 0];
+    });
+    pushBoneTrack(climbTracks, 'RightUpperArm', climbT, t => {
+      const ph = (t / climbDur) * Math.PI * 2 + Math.PI;
+      const reach = 0.5 + 0.5 * Math.sin(ph);
+      return [-1.05 - 0.35 * reach, 0, +(0.45 + 0.35 * (1 - reach))];
+    });
+    pushBoneTrack(climbTracks, 'RightLowerArm', climbT, t => {
+      const ph = (t / climbDur) * Math.PI * 2 + Math.PI;
+      const pull = 0.5 + 0.5 * Math.sin(ph + Math.PI);
+      return [0, +(0.45 + 0.80 * pull), 0];
+    });
+    // Alternating high-knee pulling legs
+    pushBoneTrack(climbTracks, 'LeftUpperLeg', climbT, t => {
+      const ph = (t / climbDur) * Math.PI * 2 + Math.PI;
+      const lift = 0.5 + 0.5 * Math.sin(ph);
+      return [-(0.35 + 0.72 * lift), 0, 0.08];
+    });
+    pushBoneTrack(climbTracks, 'LeftLowerLeg', climbT, t => {
+      const ph = (t / climbDur) * Math.PI * 2 + Math.PI;
+      const lift = 0.5 + 0.5 * Math.sin(ph);
+      return [0.45 + 0.85 * lift, 0, 0];
+    });
+    pushBoneTrack(climbTracks, 'LeftFoot', climbT, () => [0.22, 0, 0]);
+    pushBoneTrack(climbTracks, 'RightUpperLeg', climbT, t => {
+      const ph = (t / climbDur) * Math.PI * 2;
+      const lift = 0.5 + 0.5 * Math.sin(ph);
+      return [-(0.35 + 0.72 * lift), 0, -0.08];
+    });
+    pushBoneTrack(climbTracks, 'RightLowerLeg', climbT, t => {
+      const ph = (t / climbDur) * Math.PI * 2;
+      const lift = 0.5 + 0.5 * Math.sin(ph);
+      return [0.45 + 0.85 * lift, 0, 0];
+    });
+    pushBoneTrack(climbTracks, 'RightFoot', climbT, () => [0.22, 0, 0]);
+  }
+  const climbClip = new THREE.AnimationClip('climb', climbDur, climbTracks);
+
+  // === 7. ATTACK / COMBAT (0.82s loop — heroic 2-hit punch combo!) ===
+  const atkDur = 0.82;
+  const atkT = Array.from({ length: 17 }, (_, i) => (i / 16) * atkDur);
+  const atkTracks = [];
+  {
+    const hVals = [];
+    for (const t of atkT) {
+      const u = t / atkDur;
+      const lunge = Math.sin(u * Math.PI * 2);
+      hVals.push(
+        hipsRestPos.x,
+        hipsRestPos.y - 0.04 * height + Math.abs(lunge) * height * 0.015,
+        hipsRestPos.z + Math.max(0, lunge) * height * 0.035
+      );
+    }
+    atkTracks.push(new THREE.VectorKeyframeTrack('Hips.position', atkT, hVals));
+    // Punch pulse 1 (right cross around u=0.25), punch pulse 2 (left hook around u=0.72)
+    const p1 = u => Math.exp(-Math.pow((u - 0.28) / 0.12, 2));
+    const p2 = u => Math.exp(-Math.pow((u - 0.72) / 0.12, 2));
+
+    pushBoneTrack(atkTracks, 'Hips', atkT, t => {
+      const u = t / atkDur;
+      return [0.10, (p1(u) - p2(u)) * 0.22, 0];
+    });
+    pushBoneTrack(atkTracks, 'Spine', atkT, t => {
+      const u = t / atkDur;
+      return [0.12 + 0.08 * (p1(u) + p2(u)), (p1(u) - p2(u)) * 0.26, 0];
+    });
+    pushBoneTrack(atkTracks, 'Chest', atkT, t => {
+      const u = t / atkDur;
+      return [0.06, (p1(u) - p2(u)) * 0.34, 0];
+    });
+    pushBoneTrack(atkTracks, 'Head', atkT, t => {
+      const u = t / atkDur;
+      return [-0.14, -(p1(u) - p2(u)) * 0.28, 0];
+    });
+    // Left arm: guard <-> snap punch (p2)
+    pushBoneTrack(atkTracks, 'LeftUpperArm', atkT, t => {
+      const u = t / atkDur;
+      const s = p2(u);
+      return [-(0.72 + 0.88 * s), 0, -(0.85 - 0.45 * s)];
+    });
+    pushBoneTrack(atkTracks, 'LeftLowerArm', atkT, t => {
+      const u = t / atkDur;
+      const s = p2(u);
+      return [0, -(1.38 - 1.15 * s), 0];
+    });
+    // Right arm: guard <-> cross punch (p1)
+    pushBoneTrack(atkTracks, 'RightUpperArm', atkT, t => {
+      const u = t / atkDur;
+      const s = p1(u);
+      return [-(0.72 + 0.88 * s), 0, +(0.85 - 0.45 * s)];
+    });
+    pushBoneTrack(atkTracks, 'RightLowerArm', atkT, t => {
+      const u = t / atkDur;
+      const s = p1(u);
+      return [0, +(1.38 - 1.15 * s), 0];
+    });
+    // Wide athletic fighting stance
+    pushBoneTrack(atkTracks, 'LeftUpperLeg',  atkT, () => [-0.38, 0, 0.08]);
+    pushBoneTrack(atkTracks, 'LeftLowerLeg',  atkT, () => [0.42, 0, 0]);
+    pushBoneTrack(atkTracks, 'LeftFoot',      atkT, () => [-0.05, 0, 0]);
+    pushBoneTrack(atkTracks, 'RightUpperLeg', atkT, () => [0.30, 0, -0.08]);
+    pushBoneTrack(atkTracks, 'RightLowerLeg', atkT, () => [0.22, 0, 0]);
+    pushBoneTrack(atkTracks, 'RightFoot',     atkT, () => [0.16, 0, 0]);
+  }
+  const attackClip = new THREE.AnimationClip('attack', atkDur, atkTracks);
+
+  return {
+    idle: idleClip,
+    walk: walkClip,
+    run: runClip,
+    jump: jumpClip,
+    wave: waveClip,
+    climb: climbClip,
+    attack: attackClip
+  };
 }
