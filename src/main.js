@@ -42,7 +42,7 @@ controls.update();
 // Post-processing Composer (Real UnrealBloom + ACES Output)
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
-const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.36, 0.55, 0.82);
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.24, 0.45, 0.98);
 composer.addPass(bloomPass);
 composer.addPass(new OutputPass());
 
@@ -304,11 +304,12 @@ let mixer = null;
 let actions = {};
 let activeAction = null;
 let baseScale = 1;
+let baseOffsetY = 0;
 let isStaticModel = true;
 
 function clearCurrentModel() {
   if (currentModel) { playerRoot.remove(currentModel); currentModel = null; }
-  mixer = null; actions = {}; activeAction = null;
+  mixer = null; actions = {}; activeAction = null; baseOffsetY = 0;
 }
 
 function attachLoadedGLTF(gltf, label) {
@@ -320,8 +321,9 @@ function attachLoadedGLTF(gltf, label) {
   const targetHeight = 1.9;
   const s = targetHeight / Math.max(0.001, size.y);
   baseScale = s;
+  baseOffsetY = -box.min.y * s;
   root.scale.setScalar(s);
-  root.position.set(-center.x * s, -box.min.y * s, -center.z * s);
+  root.position.set(-center.x * s, baseOffsetY, -center.z * s);
 
   root.traverse(obj => {
     if (obj.isMesh) {
@@ -425,12 +427,14 @@ document.querySelectorAll('#char-bar button').forEach(b => {
 
 document.querySelectorAll('[data-cam]').forEach(b => {
   b.onclick = () => {
+    document.querySelectorAll('[data-cam]').forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
     if (mode !== 'studio') setMode('studio');
     autoSpin = false; document.getElementById('btn-spin').classList.remove('active');
     const c = b.dataset.cam;
-    if (c === 'front') { camera.position.set(0.2, 1.38, 3.6); controls.target.set(0, 0.95, 0); }
-    if (c === 'face')  { camera.position.set(0.08, 1.56, 1.45); controls.target.set(0, 1.48, 0); }
-    if (c === 'back')  { camera.position.set(-0.2, 1.42, -3.6); controls.target.set(0, 0.95, 0); }
+    if (c === 'front') { camera.position.set(0.2, 1.32, 3.6); controls.target.set(0, 0.95, 0); }
+    if (c === 'face')  { camera.position.set(0.08, 1.54, 1.72); controls.target.set(0, 1.46, 0); }
+    if (c === 'back')  { camera.position.set(-0.2, 1.32, -3.6); controls.target.set(0, 0.95, 0); }
     controls.update();
   };
 });
@@ -484,7 +488,7 @@ function animate() {
   if (mode === 'studio') {
     if (autoSpin) playerRoot.rotation.y += dt * 0.55;
     if (currentModel && isStaticModel) {
-      currentModel.position.y = Math.sin(t * 2.2) * 0.018;
+      currentModel.position.y = baseOffsetY + Math.sin(t * 2.2) * 0.015;
     }
   } else {
     let ix = gp.mx, iz = gp.mz;
@@ -514,9 +518,9 @@ function animate() {
     playerRoot.position.copy(playerPos);
     playerRoot.rotation.y = playerYaw;
     if (currentModel && isStaticModel) {
-      const bob = mag > 0.05 && grounded ? Math.abs(Math.sin(t * (sprint ? 12 : 8.5))) * 0.14 : Math.sin(t * 2.2) * 0.02;
-      currentModel.position.y = bob;
-      currentModel.rotation.x = mag > 0.05 ? (sprint ? 0.14 : 0.07) : 0;
+      const bob = mag > 0.05 && grounded ? Math.abs(Math.sin(t * (sprint ? 12 : 8.5))) * 0.14 : Math.sin(t * 2.2) * 0.015;
+      currentModel.position.y = baseOffsetY + bob;
+      currentModel.rotation.x = mag > 0.05 ? (sprint ? 0.12 : 0.06) : 0;
     }
 
     // Collect stars
