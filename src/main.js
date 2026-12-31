@@ -370,13 +370,13 @@ function attachProceduralAnimator(mat, localBox) {
           transformed.y = _hipY + _nyL;
           transformed.z = _nzL;
 
-          // 3) Arms swinging naturally opposite the legs (0.38 < _ny < 0.72, outer |nx|)
-          float _armYMask = smoothstep(0.34, 0.44, _ny) * smoothstep(0.74, 0.62, _ny);
-          float _armSideL = smoothstep(-0.36, -0.58, _nx);
-          float _armSideR = smoothstep(0.36, 0.58, _nx);
-          float _shY = uBoxMin.y + _sz.y * 0.65;
-          float _shX = _sz.x * 0.26;
-          // Left arm swing
+          // 3) Arms swinging naturally opposite the legs (0.28 < _ny < 0.74, outer |nx|)
+          float _armYMask = smoothstep(0.26, 0.36, _ny) * smoothstep(0.76, 0.64, _ny);
+          float _armSideL = smoothstep(0.36, 0.56, _nx);   // +X = character's LEFT arm (viewer right)
+          float _armSideR = smoothstep(-0.36, -0.56, _nx); // -X = character's RIGHT arm (viewer left)
+          float _shY = uBoxMin.y + _sz.y * 0.64;
+          float _shX = _sz.x * 0.24;
+          // Left arm (+X) swing
           if (_armSideL > 0.001) {
             float _aaL = (-sin(uPhase) * _amp * 0.85 * _move - uJump * 0.65) * _armSideL * _armYMask;
             float _dyA = transformed.y - _shY;
@@ -384,16 +384,22 @@ function attachProceduralAnimator(mat, localBox) {
             transformed.y = _shY + (_dyA * _ca - transformed.z * _sa);
             transformed.z = _dyA * _sa + transformed.z * _ca;
           }
-          // Right arm swing + friendly Wave!
+          // Right arm (-X) swing + clean outward shoulder-pivoted Wave!
           if (_armSideR > 0.001) {
-            float _waveRaise = uWave * (0.95 + sin(uAnimTime * 8.5) * 0.16);
-            float _aaR = (sin(uPhase) * _amp * 0.85 * _move - uJump * 0.65 - _waveRaise) * _armSideR * _armYMask;
+            float _aaR = (sin(uPhase) * _amp * 0.85 * _move - uJump * 0.65) * _armSideR * _armYMask;
             float _dyA = transformed.y - _shY;
             float _ca = cos(_aaR), _sa = sin(_aaR);
             transformed.y = _shY + (_dyA * _ca - transformed.z * _sa);
             transformed.z = _dyA * _sa + transformed.z * _ca;
-            float _waveSide = sin(uAnimTime * 8.5) * 0.05 * _sz.x * uWave * _armSideR * _armYMask;
-            transformed.x += _waveSide;
+            if (uWave > 0.001) {
+              float _wMask = _armSideR * _armYMask * uWave;
+              float _wz = (1.15 + sin(uAnimTime * 7.5) * 0.22) * _wMask;
+              float _px = transformed.x - (-_shX);
+              float _py = transformed.y - _shY;
+              float _cw = cos(_wz), _sw = sin(_wz);
+              transformed.x = -_shX + (_px * _cw + _py * _sw);
+              transformed.y = _shY + (-_px * _sw + _py * _cw);
+            }
           }
 
           // 4) Subtle torso counter-twist & lively head sway
