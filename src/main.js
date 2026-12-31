@@ -390,15 +390,21 @@ function attachProceduralAnimator(mat, localBox, rigId = 'zeno') {
           float _phR = uPhase + 3.14159265;
           float _phLeg = mix(_phR, _phL, _sideL);
 
-          float _hipAmp = mix(0.46, 0.88, uRun);
-          float _hipAng = -sin(_phLeg) * _hipAmp * _move - uJump * 0.52;
+          // Asymmetric gait wave (faster forward swing, grounded push-off)
+          float _hipWave = sin(_phLeg) + 0.14 * sin(2.0 * _phLeg - 0.35);
+          float _hipAmp = mix(0.48, 0.90, uRun);
+          float _hipAng = -_hipWave * _hipAmp * _move - uJump * 0.52;
 
-          // Backward-only realistic knee bend (peaks after toe-off during swing)
-          float _kCycle = max(0.0, sin(_phLeg - 1.15));
-          float _kneeAmp = mix(0.84, 1.48, uRun);
-          float _kneeAng = _kCycle * _kneeAmp * _move + uJump * 1.10;
+          // DOUBLE KNEE BEND:
+          // 1) Swing-phase backward kick (peaks after toe-off)
+          // 2) Stance-phase shock absorption (subtle bend catching body weight at heel-strike)
+          float _kSwing  = pow(max(0.0, sin(_phLeg - 1.05)), 1.35) * mix(0.90, 1.56, uRun);
+          float _kStance = pow(max(0.0, sin(_phLeg + 0.95)), 2.20) * mix(0.20, 0.36, uRun);
+          float _kneeAng = (_kSwing + _kStance) * _move + uJump * 1.12;
 
-          float _ankleAng = sin(_phLeg + 0.6) * mix(0.18, 0.34, uRun) * _move + uJump * 0.30;
+          // True heel-strike -> flat -> toe-off ankle roll
+          float _heelToe = -0.26 * max(0.0, sin(_phLeg + 0.50)) + 0.24 * max(0.0, -sin(_phLeg + 0.50));
+          float _ankleAng = _heelToe * mix(0.80, 1.30, uRun) * _move + uJump * 0.30;
 
           // 1) Ankle pitch
           float _ankleMask = smoothstep(0.11, 0.05, _ny) * _isLeg;
@@ -411,7 +417,7 @@ function attachProceduralAnimator(mat, localBox, rigId = 'zeno') {
             transformed.z = _hipZ   + (_dy * _sa + _dz * _ca);
           }
 
-          // 2) Knee bend (strictly backward)
+          // 2) Knee bend (double-beat, strictly backward)
           float _kneeMask = smoothstep(0.250, 0.180, _ny) * _isLeg;
           if (_kneeMask > 0.001) {
             float _a = _kneeAng * _kneeMask;
@@ -432,19 +438,24 @@ function attachProceduralAnimator(mat, localBox, rigId = 'zeno') {
             transformed.z = _hipZ + (_dy * _sa + _dz * _ca);
           }
 
-          // === FULL-BODY T-POSE ARMS 2-BONE FK (Elbow -> Shoulder Drop -> Shoulder Swing) ===
+          // === FULL-BODY T-POSE ARMS 2-BONE FK (Dynamic Elbow Pump + Phase-Lagged Swing) ===
           float _breath = sin(uAnimTime * 2.4) * (1.0 - _move * 0.45);
+          float _armBounce = sin(2.0 * uPhase - 0.6) * mix(0.03, 0.07, uRun) * _move;
           // Natural relaxed arm drop from horizontal T-pose (~68° down, spread slightly out for Jump)
-          float _baseDrop = 1.18 - uJump * 0.62 - _breath * 0.03;
+          float _baseDrop = 1.18 - uJump * 0.62 - _breath * 0.03 - _armBounce;
           float _elMaskL = smoothstep(0.50, 0.62, _nx);
           float _elMaskR = smoothstep(-0.50, -0.62, _nx);
+          float _phArmL = _phL - 0.20; // slight organic lag behind hip drive
+          float _phArmR = _phR - 0.20;
+          float _ePumpL = 0.5 + 0.5 * sin(_phArmL - 0.35);
+          float _ePumpR = 0.5 + 0.5 * sin(_phArmR - 0.35);
 
           // LEFT ARM (+X, viewer's right)
           if (_armSideL > 0.001) {
             vec3 _pL = transformed;
 
-            // 1) Elbow bend forward (+Z) around Y axis
-            float _eFwdL = uWalk * 0.28 + uRun * 1.10 + uJump * 0.48 + (1.0 - _move) * (1.0 - uJump) * 0.14;
+            // 1) Dynamic elbow bend forward (+Z) around Y axis (tightens driving forward, opens back)
+            float _eFwdL = uWalk * (0.22 + 0.24 * _ePumpL) + uRun * (0.94 + 0.44 * _ePumpL) + uJump * 0.48 + (1.0 - _move) * (1.0 - uJump) * 0.14;
             if (_elMaskL > 0.001 && _eFwdL > 0.001) {
               float _dx = _pL.x - _elX, _dz = _pL.z - _armZ;
               float _ce = cos(_eFwdL), _se = sin(_eFwdL);
@@ -452,7 +463,7 @@ function attachProceduralAnimator(mat, localBox, rigId = 'zeno') {
               _pL = mix(_pL, _pE, _elMaskL);
             }
 
-            // 2) Drop horizontal T-Pose arm down around Z axis (negative angle drops +X toward -Y)
+            // 2) Drop horizontal T-Pose arm down around Z axis
             float _dropL = -_baseDrop;
             {
               float _dx = _pL.x - _shX, _dy = _pL.y - _shY;
@@ -461,8 +472,8 @@ function attachProceduralAnimator(mat, localBox, rigId = 'zeno') {
               _pL.y = _shY + (_dx * _sd + _dy * _cd);
             }
 
-            // 3) Shoulder swing forward/back around X axis (opposite left leg!)
-            float _sAngL = -sin(_phL) * mix(0.45, 0.88, uRun) * _move - uJump * 0.35;
+            // 3) Phase-lagged shoulder swing around X axis (opposite left leg)
+            float _sAngL = -sin(_phArmL) * mix(0.48, 0.92, uRun) * _move - uJump * 0.35;
             if (abs(_sAngL) > 0.001) {
               float _dy = _pL.y - _shY, _dz = _pL.z - _armZ;
               float _cs = cos(_sAngL), _ss = sin(_sAngL);
@@ -477,8 +488,8 @@ function attachProceduralAnimator(mat, localBox, rigId = 'zeno') {
           if (_armSideR > 0.001) {
             vec3 _pR = transformed;
 
-            // 1a) Elbow bend forward (+Z) during Walk / Run / Jump / Idle
-            float _eFwdR = -(uWalk * 0.28 + uRun * 1.10 + uJump * 0.48 + (1.0 - _move) * (1.0 - uJump) * 0.14) * (1.0 - uWave);
+            // 1a) Dynamic elbow bend forward (+Z) during Walk / Run / Jump / Idle
+            float _eFwdR = -(uWalk * (0.22 + 0.24 * _ePumpR) + uRun * (0.94 + 0.44 * _ePumpR) + uJump * 0.48 + (1.0 - _move) * (1.0 - uJump) * 0.14) * (1.0 - uWave);
             if (_elMaskR > 0.001 && abs(_eFwdR) > 0.001) {
               float _dx = _pR.x - (-_elX), _dz = _pR.z - _armZ;
               float _ce = cos(_eFwdR), _se = sin(_eFwdR);
@@ -495,7 +506,7 @@ function attachProceduralAnimator(mat, localBox, rigId = 'zeno') {
               _pR = mix(_pR, _pW, _elMaskR * uWave);
             }
 
-            // 2) Drop horizontal T-Pose arm down around Z (positive angle drops -X toward -Y; kept raised on Wave!)
+            // 2) Drop horizontal T-Pose arm down around Z (kept raised on Wave!)
             float _dropR = mix(_baseDrop, 0.18 + sin(uAnimTime * 3.9) * 0.06, uWave);
             {
               float _dx = _pR.x - (-_shX), _dy = _pR.y - _shY;
@@ -504,8 +515,8 @@ function attachProceduralAnimator(mat, localBox, rigId = 'zeno') {
               _pR.y = _shY  + (_dx * _sd + _dy * _cd);
             }
 
-            // 3) Shoulder swing forward/back around X axis (opposite right leg!)
-            float _sAngR = (-sin(_phR) * mix(0.45, 0.88, uRun) * _move - uJump * 0.35) * (1.0 - uWave) - 0.15 * uWave;
+            // 3) Phase-lagged shoulder swing around X axis (opposite right leg)
+            float _sAngR = (-sin(_phArmR) * mix(0.48, 0.92, uRun) * _move - uJump * 0.35) * (1.0 - uWave) - 0.15 * uWave;
             if (abs(_sAngR) > 0.001) {
               float _dy = _pR.y - _shY, _dz = _pR.z - _armZ;
               float _cs = cos(_sAngR), _ss = sin(_sAngR);
@@ -516,13 +527,29 @@ function attachProceduralAnimator(mat, localBox, rigId = 'zeno') {
             transformed = mix(transformed, _pR, _armSideR);
           }
 
-          // === TORSO BREATHING, COUNTER-TWIST, HEAD NOD & SPRINT LEAN ===
+          // === PELVIC SWAY, COUNTER-ROTATION, BREATHING, HEAD STABILIZATION & LEAN ===
           float _chestW = smoothstep(0.38, 0.52, _ny) * smoothstep(0.76, 0.58, _ny);
           transformed.xz += vec2(_nx, _nz) * _sz.xz * 0.008 * _breath * _chestW;
 
-          if (uWave > 0.001) {
-            float _headW = smoothstep(0.73, 0.85, _ny);
-            float _nod = sin(uAnimTime * 3.8) * 0.07 * uWave * _headW;
+          // Subtle lateral weight shift over the supporting leg
+          float _sway = sin(_phL) * _sz.x * mix(0.015, 0.024, uRun) * _move * smoothstep(0.18, 0.55, _ny);
+          transformed.x += _sway;
+
+          // Slight hip-drop tilt (Z-roll) toward the swinging leg
+          float _roll = sin(_phL) * mix(0.025, 0.045, uRun) * _move * smoothstep(0.28, 0.72, _ny);
+          {
+            float _px = transformed.x, _py = transformed.y - _hipY;
+            float _cr = cos(_roll), _sr = sin(_roll);
+            transformed.x = _px * _cr - _py * _sr;
+            transformed.y = _hipY + (_px * _sr + _py * _cr);
+          }
+
+          // Friendly head nod during Wave + gentle pitch stabilization while running
+          float _headW = smoothstep(0.73, 0.85, _ny);
+          if (uWave > 0.001 || _move > 0.001) {
+            float _nod = sin(uAnimTime * 3.8) * 0.07 * uWave * _headW
+                       - (uWalk * 0.02 + uRun * 0.07) * _headW
+                       + sin(2.0 * _phL - 0.5) * mix(0.015, 0.032, uRun) * _move * _headW;
             float _hy = uBoxMin.y + _sz.y * 0.74;
             float _dyh = transformed.y - _hy, _dzh = transformed.z;
             float _ch = cos(_nod), _sh = sin(_nod);
@@ -530,18 +557,23 @@ function attachProceduralAnimator(mat, localBox, rigId = 'zeno') {
             transformed.z = _dyh * _sh + _dzh * _ch;
           }
 
-          float _twist = -sin(_phL) * mix(0.06, 0.14, uRun) * _move * smoothstep(0.34, 0.68, _ny)
+          // Strong hip-vs-shoulder counter-rotation + head counter-stabilization
+          float _pelvisTwist   =  sin(_phL) * mix(0.045, 0.095, uRun) * _move * smoothstep(0.22, 0.38, _ny) * smoothstep(0.56, 0.42, _ny);
+          float _shoulderTwist = -sin(_phL - 0.14) * mix(0.085, 0.175, uRun) * _move * smoothstep(0.42, 0.68, _ny);
+          float _headStab      =  sin(_phL - 0.22) * mix(0.055, 0.110, uRun) * _move * _headW;
+          float _twist = _pelvisTwist + _shoulderTwist + _headStab
                        + sin(uAnimTime * 1.1) * 0.035 * (1.0 - _move) * smoothstep(0.76, 0.92, _ny)
                        + uWave * (0.08 + sin(uAnimTime * 3.2) * 0.04) * smoothstep(0.68, 0.90, _ny);
           float _ct = cos(_twist), _st = sin(_twist);
           transformed.xz = vec2(transformed.x * _ct - transformed.z * _st, transformed.x * _st + transformed.z * _ct);
 
-          float _lean = (uWalk * 0.06 + uRun * 0.18) * smoothstep(0.34, 0.88, _ny);
-          transformed.z += _lean * max(0.0, transformed.y - _hipY) * 0.52;
+          // Athletic forward lean (deeper during sprint)
+          float _lean = (uWalk * 0.075 + uRun * 0.22) * smoothstep(0.32, 0.88, _ny);
+          transformed.z += _lean * max(0.0, transformed.y - _hipY) * 0.54;
         }`
       );
   };
-  mat.customProgramCacheKey = () => 'tinyverse_tpose_fk_v3';
+  mat.customProgramCacheKey = () => 'tinyverse_tpose_fk_v4';
   mat.needsUpdate = true;
 }
 
@@ -759,10 +791,17 @@ function animate() {
     const tv = previewPose === 'wave' ? 1 : 0;
     updateProceduralUniforms(dt, tw, tr, tj, tv);
     if (currentModel && isStaticModel) {
-      const bob = (tw || tr) ? Math.abs(Math.sin(animBlend.phase)) * (tr ? 0.14 : 0.08)
+      // Double-beat weight curve: dips at heel-strike impact, rises at passing/flight
+      const wWave = 0.5 - 0.5 * Math.cos(2.0 * animBlend.phase - 0.55);
+      const moveAmt = Math.min(1, animBlend.walk + animBlend.run);
+      const moveBob = wWave * (animBlend.run * 0.16 + animBlend.walk * 0.085);
+      const bob = (tw || tr || moveAmt > 0.05) ? moveBob
                 : tj ? (0.14 + Math.abs(Math.sin(t * 4.0)) * 0.14)
                 : Math.sin(t * 2.4) * 0.014;
       currentModel.position.y = baseOffsetY + bob;
+      // Subtle squash & stretch on running impact/flight
+      const sq = animBlend.run * (wWave - 0.5) * 0.045;
+      currentModel.scale.set(baseScale * (1 - sq * 0.5), baseScale * (1 + sq), baseScale * (1 - sq * 0.5));
     }
   } else {
     let ix = gp.mx, iz = gp.mz;
@@ -795,8 +834,11 @@ function animate() {
     playerRoot.position.copy(playerPos);
     playerRoot.rotation.y = playerYaw;
     if (currentModel && isStaticModel) {
-      const bob = isMoving ? Math.abs(Math.sin(animBlend.phase)) * (sprint ? 0.14 : 0.08) : Math.sin(t * 2.4) * 0.014;
+      const wWave = 0.5 - 0.5 * Math.cos(2.0 * animBlend.phase - 0.55);
+      const bob = isMoving ? wWave * (sprint ? 0.16 : 0.085) : Math.sin(t * 2.4) * 0.014;
       currentModel.position.y = baseOffsetY + bob;
+      const sq = animBlend.run * (wWave - 0.5) * 0.045;
+      currentModel.scale.set(baseScale * (1 - sq * 0.5), baseScale * (1 + sq), baseScale * (1 - sq * 0.5));
     }
 
     // Collect stars
