@@ -8,6 +8,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { buildAutoRiggedSkinnedMesh, createMoCapStyleClips } from './autoRig.js';
 
 const canvas = document.getElementById('app-canvas');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -577,6 +578,16 @@ function attachProceduralAnimator(mat, localBox, rigId = 'zeno') {
   mat.needsUpdate = true;
 }
 
+function playClip(name, fade = 0.22) {
+  const next = actions[name] || actions.idle || Object.values(actions)[0];
+  if (!next || next === activeAction) return;
+  next.reset().setEffectiveWeight(1).play();
+  if (activeAction) {
+    activeAction.crossFadeTo(next, fade, true);
+  }
+  activeAction = next;
+}
+
 function attachLoadedGLTF(gltf, label, rigId = 'zeno') {
   clearCurrentModel();
   const root = gltf.scene;
@@ -591,34 +602,60 @@ function attachLoadedGLTF(gltf, label, rigId = 'zeno') {
   root.position.set(-center.x * s, baseOffsetY, -center.z * s);
 
   const hasRig = gltf.animations && gltf.animations.length > 0;
-  root.traverse(obj => {
-    if (obj.isMesh) {
-      obj.castShadow = true;
-      obj.receiveShadow = true;
-      if (obj.material) {
-        obj.material.envMapIntensity = 0.85;
-        if (obj.material.map) obj.material.map.anisotropy = 8;
-        if (!hasRig && obj.geometry) {
-          obj.geometry.computeBoundingBox();
-          attachProceduralAnimator(obj.material, obj.geometry.boundingBox, rigId);
+  let riggedRoot = null;
+  let rigClips = null;
+
+  if (hasRig) {
+    root.traverse(obj => {
+      if (obj.isMesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+        if (obj.material) {
+          obj.material.envMapIntensity = 0.85;
+          if (obj.material.map) obj.material.map.anisotropy = 8;
         }
       }
+    });
+  } else {
+    // Convert static T-Pose mesh into a real 17-bone THREE.SkinnedMesh!
+    let firstMesh = null;
+    root.traverse(obj => { if (obj.isMesh && !firstMesh) firstMesh = obj; });
+    if (firstMesh && firstMesh.geometry) {
+      if (firstMesh.material) {
+        firstMesh.material.envMapIntensity = 0.85;
+        if (firstMesh.material.map) firstMesh.material.map.anisotropy = 8;
+      }
+      const rigged = buildAutoRiggedSkinnedMesh(firstMesh, rigId);
+      const wrap = new THREE.Group();
+      wrap.add(rigged.skinnedMesh);
+      wrap.scale.setScalar(s);
+      wrap.position.set(-center.x * s, baseOffsetY, -center.z * s);
+      riggedRoot = wrap;
+      rigClips = createMoCapStyleClips(rigged.hipsRestPos, rigged.height);
     }
-  });
+  }
 
-  playerRoot.add(root);
-  currentModel = root;
+  const targetRoot = riggedRoot || root;
+  playerRoot.add(targetRoot);
+  currentModel = targetRoot;
 
   if (hasRig) {
     isStaticModel = false;
-    mixer = new THREE.AnimationMixer(root);
+    mixer = new THREE.AnimationMixer(targetRoot);
     gltf.animations.forEach(clip => { actions[clip.name.toLowerCase()] = mixer.clipAction(clip); });
-    const first = actions.idle || Object.values(actions)[0];
-    if (first) { first.play(); activeAction = first; }
-    document.getElementById('model-status').textContent = `${label} • Rigged (${gltf.animations.length} klip animasi)`;
+    playClip(previewPose, 0.01);
+    document.getElementById('model-status').textContent = `${label} • MoCap Rig (${gltf.animations.length} klip)`;
+  } else if (rigClips) {
+    isStaticModel = false;
+    mixer = new THREE.AnimationMixer(targetRoot);
+    for (const [k, clip] of Object.entries(rigClips)) {
+      actions[k] = mixer.clipAction(clip);
+    }
+    playClip(previewPose, 0.01);
+    document.getElementById('model-status').textContent = `${label} • 17-Bone SkinnedMesh (5 klip)`;
   } else {
     isStaticModel = true;
-    document.getElementById('model-status').textContent = `${label} • High-Poly + Auto-Animasi GPU`;
+    document.getElementById('model-status').textContent = `${label} • Static Mesh`;
   }
 
   const ov = document.getElementById('loading-overlay');
@@ -700,6 +737,7 @@ document.querySelectorAll('#pose-bar button').forEach(b => {
     document.querySelectorAll('#pose-bar button').forEach(x => x.classList.remove('active'));
     b.classList.add('active');
     previewPose = b.dataset.pose;
+    playClip(previewPose, 0.22);
     if (mode !== 'studio') setMode('studio');
   };
 });
@@ -829,6 +867,8 @@ function animate() {
     if (playerPos.y <= 0) { playerPos.y = 0; playerVelY = 0; grounded = true; }
 
     const isMoving = mag > 0.05 && grounded;
+    const playState = !grounded ? 'jump' : (isMoving ? (sprint ? 'run' : 'walk') : 'idle');
+    if (mixer) playClip(playState, 0.18);
     updateProceduralUniforms(dt, isMoving && !sprint ? 1 : 0, isMoving && sprint ? 1 : 0, !grounded ? 1 : 0, 0);
 
     playerRoot.position.copy(playerPos);
