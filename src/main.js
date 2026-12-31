@@ -269,6 +269,48 @@ door.position.set(5.4, 3.9, 11.6); roomGroup.add(door);
 const rug = new THREE.Mesh(new THREE.CylinderGeometry(3.5, 3.5, 0.06, 48), new THREE.MeshStandardMaterial({ map: makeSoccerRugTexture(), roughness: 0.92 }));
 rug.position.set(1.6, 0.03, 4.2); rug.receiveShadow = true; roomGroup.add(rug);
 
+// Solid 3D AABB Colliders (horizontal push-out + walkable elevated tops!)
+const ROOM_COLLIDERS = [
+  { name: 'bed',       minX:  1.70, maxX:  8.70, minZ: -11.50, maxZ: -0.90, topY: 2.30 },
+  { name: 'headboard', minX:  1.65, maxX:  8.75, minZ: -11.83, maxZ: -11.38, topY: 3.60 },
+  { name: 'desk',      minX: -8.90, maxX: -5.10, minZ:  -6.30, maxZ:  1.30, topY: 2.78 },
+  { name: 'chairSeat', minX: -4.95, maxX: -2.85, minZ:  -3.55, maxZ: -1.45, topY: 1.58 },
+  { name: 'chairBack', minX: -3.20, maxX: -2.80, minZ:  -3.50, maxZ: -1.50, topY: 4.20 },
+  { name: 'wardrobe',  minX: -7.80, maxX: -1.80, minZ:   8.10, maxZ: 11.10, topY: 8.20 },
+  { name: 'door',      minX:  3.30, maxX:  7.50, minZ:  11.42, maxZ: 11.78, topY: 7.80 }
+];
+const PLAYER_RADIUS = 0.55;
+
+function resolveRoomCollision(pos, prevY, radius = PLAYER_RADIUS) {
+  // Clamp strictly inside room walls
+  pos.x = Math.max(-9.0 + radius, Math.min(9.0 - radius, pos.x));
+  pos.z = Math.max(-12.0 + radius, Math.min(12.0 - radius, pos.z));
+
+  let floorY = 0;
+  for (const c of ROOM_COLLIDERS) {
+    const eMinX = c.minX - radius, eMaxX = c.maxX + radius;
+    const eMinZ = c.minZ - radius, eMaxZ = c.maxZ + radius;
+    if (pos.x > eMinX && pos.x < eMaxX && pos.z > eMinZ && pos.z < eMaxZ) {
+      // Allow stepping/landing cleanly on top of furniture when jumping above it
+      if (prevY >= c.topY - 0.35) {
+        if (c.topY > floorY) floorY = c.topY;
+      } else {
+        // Solid horizontal push-out along minimum penetration axis (prevents clipping!)
+        const dl = pos.x - eMinX;
+        const dr = eMaxX - pos.x;
+        const db = pos.z - eMinZ;
+        const df = eMaxZ - pos.z;
+        const m = Math.min(dl, dr, db, df);
+        if (m === dl) pos.x = eMinX;
+        else if (m === dr) pos.x = eMaxX;
+        else if (m === db) pos.z = eMinZ;
+        else pos.z = eMaxZ;
+      }
+    }
+  }
+  return floorY;
+}
+
 // Glowing Blue Arched TINYVERSE Portal
 const portalGroup = new THREE.Group();
 portalGroup.position.set(-0.6, 1.65, -7.2);
@@ -851,20 +893,28 @@ function animate() {
     const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight') || gp.sprint;
     const speed = sprint ? 6.8 : 4.2;
 
+    const prevY = playerPos.y;
     if (mag > 0.05) {
       ix /= Math.max(1, mag); iz /= Math.max(1, mag);
-      playerPos.x = Math.max(-7.8, Math.min(7.8, playerPos.x + ix * speed * dt));
-      playerPos.z = Math.max(-10.2, Math.min(10.0, playerPos.z + iz * speed * dt));
+      playerPos.x += ix * speed * dt;
+      playerPos.z += iz * speed * dt;
       const targetYaw = Math.atan2(ix, iz);
       let diff = targetYaw - playerYaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
       playerYaw += diff * Math.min(1, 12 * dt);
     }
-    if ((keys.has('Space') || gp.jump) && grounded) { playerVelY = 7.4; grounded = false; }
+    const groundY = resolveRoomCollision(playerPos, prevY);
+    if ((keys.has('Space') || gp.jump) && grounded) { playerVelY = 9.8; grounded = false; }
     playerVelY -= 19.5 * dt;
     playerPos.y += playerVelY * dt;
-    if (playerPos.y <= 0) { playerPos.y = 0; playerVelY = 0; grounded = true; }
+    if (playerPos.y <= groundY) {
+      playerPos.y = groundY;
+      playerVelY = 0;
+      grounded = true;
+    } else {
+      grounded = false;
+    }
 
     const isMoving = mag > 0.05 && grounded;
     const playState = !grounded ? 'jump' : (isMoving ? (sprint ? 'run' : 'walk') : 'idle');
