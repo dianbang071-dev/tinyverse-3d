@@ -12,13 +12,17 @@ import { buildAutoRiggedSkinnedMesh, createMoCapStyleClips } from './autoRig.js'
 
 const canvas = document.getElementById('app-canvas');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+const _gl = renderer.getContext();
+const _dbg = _gl.getExtension('WEBGL_debug_renderer_info');
+const _gpuName = _dbg ? String(_gl.getParameter(_dbg.UNMASKED_RENDERER_WEBGL)) : '';
+const isSoftwareGL = /swiftshader|llvmpipe|software/i.test(_gpuName);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#132036');
@@ -54,7 +58,7 @@ scene.add(hemiLight);
 const sunLight = new THREE.DirectionalLight('#fff1d6', 2.4);
 sunLight.position.set(5.5, 9.0, 6.0);
 sunLight.castShadow = true;
-sunLight.shadow.mapSize.set(2048, 2048);
+sunLight.shadow.mapSize.set(1024, 1024);
 sunLight.shadow.camera.near = 1;
 sunLight.shadow.camera.far = 36;
 const d = 14;
@@ -269,7 +273,7 @@ door.position.set(5.4, 3.9, 11.6); roomGroup.add(door);
 const rug = new THREE.Mesh(new THREE.CylinderGeometry(3.5, 3.5, 0.06, 48), new THREE.MeshStandardMaterial({ map: makeSoccerRugTexture(), roughness: 0.92 }));
 rug.position.set(1.6, 0.03, 4.2); rug.receiveShadow = true; roomGroup.add(rug);
 
-// Solid 3D AABB Colliders (horizontal push-out + walkable elevated tops!)
+// Solid 3D AABB Colliders (horizontal push-out + walkable tops + climb/mantle support!)
 const ROOM_COLLIDERS = [
   { name: 'bed',       minX:  1.70, maxX:  8.70, minZ: -11.50, maxZ: -0.90, topY: 2.30 },
   { name: 'headboard', minX:  1.65, maxX:  8.75, minZ: -11.83, maxZ: -11.38, topY: 3.60 },
@@ -279,36 +283,75 @@ const ROOM_COLLIDERS = [
   { name: 'wardrobe',  minX: -7.80, maxX: -1.80, minZ:   8.10, maxZ: 11.10, topY: 8.20 },
   { name: 'door',      minX:  3.30, maxX:  7.50, minZ:  11.42, maxZ: 11.78, topY: 7.80 }
 ];
+let activeColliders = ROOM_COLLIDERS;
+let roomBounds = { minX: -9.0, maxX: 9.0, minZ: -12.0, maxZ: 12.0 };
 const PLAYER_RADIUS = 0.55;
+const customRoomGroup = new THREE.Group();
+roomGroup.add(customRoomGroup);
 
 function resolveRoomCollision(pos, prevY, radius = PLAYER_RADIUS) {
-  // Clamp strictly inside room walls
-  pos.x = Math.max(-9.0 + radius, Math.min(9.0 - radius, pos.x));
-  pos.z = Math.max(-12.0 + radius, Math.min(12.0 - radius, pos.z));
+  pos.x = Math.max(roomBounds.minX + radius, Math.min(roomBounds.maxX - radius, pos.x));
+  pos.z = Math.max(roomBounds.minZ + radius, Math.min(roomBounds.maxZ - radius, pos.z));
 
   let floorY = 0;
-  for (const c of ROOM_COLLIDERS) {
+  let climbTarget = null;
+  let bestClimbDist = 1.0;
+
+  for (const c of activeColliders) {
+    // Skip objects wholly above the player's reach when checking floor/push-out
+    const minY = c.minY ?? 0;
+    if (prevY > c.topY + 0.5) {
+      // Check if standing strictly above its horizontal footprint
+      if (pos.x > c.minX - radius && pos.x < c.maxX + radius && pos.z > c.minZ - radius && pos.z < c.maxZ + radius) {
+        if (c.topY > floorY) floorY = c.topY;
+      }
+      continue;
+    }
+    if (minY > prevY + 1.85) continue; // overhead shelves/lamps above head
+
     const eMinX = c.minX - radius, eMaxX = c.maxX + radius;
     const eMinZ = c.minZ - radius, eMaxZ = c.maxZ + radius;
+    const nearX = pos.x > eMinX - 0.15 && pos.x < eMaxX + 0.15;
+    const nearZ = pos.z > eMinZ - 0.15 && pos.z < eMaxZ + 0.15;
     if (pos.x > eMinX && pos.x < eMaxX && pos.z > eMinZ && pos.z < eMaxZ) {
-      // Allow stepping/landing cleanly on top of furniture when jumping above it
-      if (prevY >= c.topY - 0.35) {
+      if (prevY >= c.topY - 0.38) {
         if (c.topY > floorY) floorY = c.topY;
       } else {
-        // Solid horizontal push-out along minimum penetration axis (prevents clipping!)
+        // Solid horizontal push-out along minimum penetration axis
         const dl = pos.x - eMinX;
         const dr = eMaxX - pos.x;
         const db = pos.z - eMinZ;
         const df = eMaxZ - pos.z;
         const m = Math.min(dl, dr, db, df);
-        if (m === dl) pos.x = eMinX;
-        else if (m === dr) pos.x = eMaxX;
-        else if (m === db) pos.z = eMinZ;
-        else pos.z = eMaxZ;
+        let nx = 0, nz = 0;
+        if (m === dl) { pos.x = eMinX; nx = 1; }
+        else if (m === dr) { pos.x = eMaxX; nx = -1; }
+        else if (m === db) { pos.z = eMinZ; nz = 1; }
+        else { pos.z = eMaxZ; nz = -1; }
+
+        if (m < bestClimbDist && c.topY > prevY + 0.20 && c.topY < prevY + 14.0) {
+          bestClimbDist = m;
+          climbTarget = { topY: c.topY, nx, nz, name: c.name || 'objek' };
+        }
+      }
+    } else if (nearX && nearZ && c.topY > prevY + 0.20 && c.topY < prevY + 14.0) {
+      const dl = Math.abs(pos.x - eMinX);
+      const dr = Math.abs(eMaxX - pos.x);
+      const db = Math.abs(pos.z - eMinZ);
+      const df = Math.abs(eMaxZ - pos.z);
+      const m = Math.min(dl, dr, db, df);
+      if (m < 0.18 && m < bestClimbDist) {
+        let nx = 0, nz = 0;
+        if (m === dl) nx = 1;
+        else if (m === dr) nx = -1;
+        else if (m === db) nz = 1;
+        else nz = -1;
+        bestClimbDist = m;
+        climbTarget = { topY: c.topY, nx, nz, name: c.name || 'objek' };
       }
     }
   }
-  return floorY;
+  return { floorY, climbTarget };
 }
 
 // Glowing Blue Arched TINYVERSE Portal
@@ -756,8 +799,8 @@ function setMode(m) {
     playerRoot.position.set(0, 0, 0); playerRoot.rotation.set(0, 0, 0);
     camera.position.set(0.35, 1.45, 3.6); controls.target.set(0, 0.95, 0);
   } else {
-    playerPos.set(0, 0, 5.5); playerYaw = Math.PI; playerRoot.position.copy(playerPos);
-    camera.position.set(0, 4.2, 11.2); controls.target.set(0, 1.2, 2.0);
+    playerPos.set(0, 0, 2.2); playerYaw = Math.PI; playerRoot.position.copy(playerPos);
+    camera.position.set(0.4, 3.1, 6.2); controls.target.set(0, 1.35, 1.2);
   }
   controls.update();
 }
@@ -904,22 +947,40 @@ function animate() {
       while (diff < -Math.PI) diff += Math.PI * 2;
       playerYaw += diff * Math.min(1, 12 * dt);
     }
-    const groundY = resolveRoomCollision(playerPos, prevY);
-    if ((keys.has('Space') || gp.jump) && grounded) { playerVelY = 9.8; grounded = false; }
-    playerVelY -= 19.5 * dt;
-    playerPos.y += playerVelY * dt;
-    if (playerPos.y <= groundY) {
-      playerPos.y = groundY;
+    const { floorY: groundY, climbTarget } = resolveRoomCollision(playerPos, prevY);
+    const wantClimb = (keys.has('KeyE') || keys.has('Space') || gp.jump) && !!climbTarget;
+
+    if (wantClimb) {
+      // Smooth wall-climb up any furniture face!
+      playerPos.y += 5.4 * dt;
       playerVelY = 0;
-      grounded = true;
-    } else {
       grounded = false;
+      // Face into the object being climbed
+      playerYaw = Math.atan2(climbTarget.nx, climbTarget.nz);
+      // Auto-mantle neatly onto the top once hands reach the lip!
+      if (playerPos.y >= climbTarget.topY - 0.32) {
+        playerPos.y = climbTarget.topY;
+        playerPos.x += climbTarget.nx * (PLAYER_RADIUS + 0.38);
+        playerPos.z += climbTarget.nz * (PLAYER_RADIUS + 0.38);
+        grounded = true;
+      }
+    } else {
+      if ((keys.has('Space') || gp.jump) && grounded) { playerVelY = 9.8; grounded = false; }
+      playerVelY -= 19.5 * dt;
+      playerPos.y += playerVelY * dt;
+      if (playerPos.y <= groundY) {
+        playerPos.y = groundY;
+        playerVelY = 0;
+        grounded = true;
+      } else {
+        grounded = false;
+      }
     }
 
     const isMoving = mag > 0.05 && grounded;
-    const playState = !grounded ? 'jump' : (isMoving ? (sprint ? 'run' : 'walk') : 'idle');
-    if (mixer) playClip(playState, 0.18);
-    updateProceduralUniforms(dt, isMoving && !sprint ? 1 : 0, isMoving && sprint ? 1 : 0, !grounded ? 1 : 0, 0);
+    const playState = wantClimb ? 'run' : (!grounded ? 'jump' : (isMoving ? (sprint ? 'run' : 'walk') : 'idle'));
+    if (mixer) playClip(playState, wantClimb ? 0.14 : 0.18);
+    updateProceduralUniforms(dt, isMoving && !sprint ? 1 : 0, (isMoving && sprint) || wantClimb ? 1 : 0, !grounded && !wantClimb ? 1 : 0, 0);
 
     playerRoot.position.copy(playerPos);
     playerRoot.rotation.y = playerYaw;
@@ -935,8 +996,8 @@ function animate() {
     stars.forEach(s => {
       if (s.collected) return;
       s.mesh.rotation.y += dt * 2.0;
-      s.mesh.position.y = 1.0 + Math.sin(t * 3 + s.mesh.position.x) * 0.18;
-      if (s.mesh.position.distanceTo(playerPos.clone().add(new THREE.Vector3(0, 0.9, 0))) < 1.35) {
+      s.mesh.position.y = (s.baseY ?? 1.0) + Math.sin(t * 3 + s.mesh.position.x) * 0.18;
+      if (s.mesh.position.distanceTo(playerPos.clone().add(new THREE.Vector3(0, 0.9, 0))) < 1.55) {
         s.collected = true; s.mesh.visible = false; collectedCount++;
         document.getElementById('hud-stars').textContent = `⭐ Bintang Energi: ${collectedCount} / ${stars.length}`;
         if (collectedCount >= stars.length) document.getElementById('hud-portal').textContent = '🌀 Portal: TERBUKA!';
@@ -952,5 +1013,122 @@ function animate() {
   composer.render();
 }
 
+function loadCustomRoom() {
+  gltfLoader.load(
+    './assets/models/kamar.glb',
+    gltf => {
+      const room = gltf.scene;
+      // Compute raw bounds and scale so room height = 12.5 (tiny explorer = 1.9!)
+      const rawBox = new THREE.Box3().setFromObject(room);
+      const rawSize = rawBox.getSize(new THREE.Vector3());
+      const rawCenter = rawBox.getCenter(new THREE.Vector3());
+      const s = 12.5 / Math.max(0.001, rawSize.y);
+      room.scale.setScalar(s);
+      room.position.set(-rawCenter.x * s, -rawBox.min.y * s, -rawCenter.z * s);
+      room.updateMatrixWorld(true);
+
+      // Align TOP surface of tiled floor slab (not bottom!) to y = 0.00
+      const preBox = new THREE.Box3().setFromObject(room);
+      const prw = preBox.max.x - preBox.min.x;
+      const prd = preBox.max.z - preBox.min.z;
+      let floorTopY = 0;
+      room.traverse(obj => {
+        if (!obj.isMesh) return;
+        const b = new THREE.Box3().setFromObject(obj);
+        const bw = b.max.x - b.min.x;
+        const bh = b.max.y - b.min.y;
+        const bd = b.max.z - b.min.z;
+        if (bw > prw * 0.45 && bd > prd * 0.45 && bh < 2.2 && b.max.y < 3.5) {
+          if (b.max.y > floorTopY) floorTopY = b.max.y;
+        }
+      });
+      if (floorTopY > 0.01) {
+        room.position.y -= floorTopY;
+        room.updateMatrixWorld(true);
+      }
+
+      // Update room inner bounds
+      const worldBox = new THREE.Box3().setFromObject(room);
+      roomBounds = {
+        minX: worldBox.min.x + 0.4,
+        maxX: worldBox.max.x - 0.4,
+        minZ: worldBox.min.z + 0.4,
+        maxZ: worldBox.max.z - 0.4
+      };
+      const rw = worldBox.max.x - worldBox.min.x;
+      const rd = worldBox.max.z - worldBox.min.z;
+
+      // Auto-generate solid & climbable 3D AABB colliders for every furniture mesh
+      const built = [];
+      const matCache = new Map();
+      room.traverse(obj => {
+        if (!obj.isMesh) return;
+        const b = new THREE.Box3().setFromObject(obj);
+        const bw = b.max.x - b.min.x;
+        const bh = b.max.y - b.min.y;
+        const bd = b.max.z - b.min.z;
+
+        obj.castShadow = false;
+        obj.receiveShadow = !isSoftwareGL && (bw > 1.2 || bd > 1.2);
+        obj.frustumCulled = true;
+        if (obj.material) {
+          const toFast = m => {
+            if (!m) return m;
+            try {
+              if (isSoftwareGL && m.isMeshStandardMaterial) {
+                if (!matCache.has(m.uuid)) {
+                  matCache.set(m.uuid, new THREE.MeshLambertMaterial({
+                    color: m.color ? m.color.clone() : new THREE.Color(0xffffff),
+                    map: m.map || null,
+                    side: m.side ?? THREE.FrontSide,
+                    transparent: !!m.transparent,
+                    opacity: typeof m.opacity === 'number' ? m.opacity : 1
+                  }));
+                }
+                return matCache.get(m.uuid);
+              }
+              m.envMapIntensity = 0.72;
+              if (m.map) m.map.anisotropy = 4;
+            } catch (e) {
+              console.warn('mat convert skip:', e);
+            }
+            return m;
+          };
+          obj.material = Array.isArray(obj.material) ? obj.material.map(toFast) : toFast(obj.material);
+        }
+        // Skip thin floor/ceiling slabs and tiny decorative specks
+        if (bh < 0.22 && (bw > rw * 0.6 || bd > rd * 0.6)) return;
+        if (bw < 0.25 && bh < 0.25 && bd < 0.25) return;
+        if (bw > rw * 0.88 && bd > rd * 0.88) return; // enclosing outer room shell
+        if (b.min.y > 10.5) return; // ceiling lights/fixtures
+        built.push({
+          name: obj.name || 'furnitur',
+          minX: b.min.x, maxX: b.max.x,
+          minZ: b.min.z, maxZ: b.max.z,
+          minY: Math.max(0, b.min.y),
+          topY: b.max.y
+        });
+      });
+
+      customRoomGroup.add(room);
+      // Hide placeholder ONLY after custom room succeeded!
+      const keep = new Set([customRoomGroup, portalGroup, ...stars.map(st => st.mesh)]);
+      roomGroup.children.forEach(ch => { if (!keep.has(ch)) ch.visible = false; });
+
+      if (built.length > 0) activeColliders = built;
+      const qt = document.querySelector('.hud-quest-title');
+      if (qt) qt.textContent = `Kamar 3D • ${built.length} Objek Manjat`;
+      console.log(`[TINYVERSE] kamar.glb loaded! Scale=${s.toFixed(4)} | bounds=${rw.toFixed(1)}x${rd.toFixed(1)} | colliders=${built.length}`);
+    },
+    undefined,
+    err => {
+      console.warn('kamar.glb load failed, keeping fallback bedroom:', err);
+      const qt = document.querySelector('.hud-quest-title');
+      if (qt) qt.textContent = `Kamar Err: ${String(err?.message || err).slice(0, 24)}`;
+    }
+  );
+}
+
 loadCharacterURL('./assets/models/zeno.glb', 'ZENO');
+loadCustomRoom();
 animate();
