@@ -9,7 +9,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { buildAutoRiggedSkinnedMesh, createMoCapStyleClips } from './autoRig.js';
-import { toggleMusic, startMusic, playJumpSfx, playAttackSfx, playStarSfx, playClimbSfx } from './audio.js';
+import { toggleMusic, startMusic, playJumpSfx, playAttackSfx, playHitSfx, playStarSfx, playClimbSfx } from './audio.js';
 
 const canvas = document.getElementById('app-canvas');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -792,12 +792,14 @@ function attachLoadedGLTF(gltf, label, rigId = 'zeno') {
       wrap.position.set(-center.x * s, baseOffsetY, -center.z * s);
       riggedRoot = wrap;
       rigClips = createMoCapStyleClips(rigged.hipsRestPos, rigged.height);
+      currentRightHandBone = rigged.bones[10]; // RightHand bone!
     }
   }
 
   const targetRoot = riggedRoot || root;
   playerRoot.add(targetRoot);
   currentModel = targetRoot;
+  attachWeaponToHero();
 
   if (hasRig) {
     isStaticModel = false;
@@ -1076,8 +1078,8 @@ function animate() {
       }
     }
 
-    if (wantAttack && (!activeAction || activeAction.getClip?.().name !== 'attack')) {
-      playAttackSfx();
+    if (wantAttack) {
+      triggerPlayerAttackPower();
     }
 
     const isMoving = mag > 0.05 && grounded;
@@ -1107,6 +1109,8 @@ function animate() {
         if (collectedCount >= stars.length) document.getElementById('hud-portal').textContent = '🌀 Portal: TERBUKA!';
       }
     });
+
+    updateCombatAndEnemy(dt);
 
     // Smooth low-angle chase camera follow target (makes furniture tower overhead!)
     controls.target.lerp(new THREE.Vector3(playerPos.x, playerPos.y + 0.42, playerPos.z), 0.12);
@@ -1219,7 +1223,7 @@ function loadCustomRoom() {
 
       customRoomGroup.add(room);
       // Hide placeholder ONLY after custom room succeeded!
-      const keep = new Set([customRoomGroup, portalGroup, ...stars.map(st => st.mesh)]);
+      const keep = new Set([customRoomGroup, enemyGroup, powerWaveGroup, portalGroup, ...stars.map(st => st.mesh)]);
       roomGroup.children.forEach(ch => { if (!keep.has(ch)) ch.visible = false; });
 
       if (built.length > 0) activeColliders = built;
@@ -1236,6 +1240,295 @@ function loadCustomRoom() {
   );
 }
 
+/* =====================================================================
+ * WEAPONS WITH POWERS (TOOLS = ELECTRIC STUN, AXE = FLAME CLEAVE)
+ * + ENEMY TOY SAMURAI AI (PATROL / CHASE / ATTACK / HURT / RESPAWN)
+ * ===================================================================== */
+const weaponTemplates = { tools: null, axe: null };
+let activeWeapon = 'tools';
+let currentRightHandBone = null;
+let currentWeaponMesh = null;
+let attackCooldown = 0;
+
+const powerWaveGroup = new THREE.Group();
+roomGroup.add(powerWaveGroup);
+const powerWaves = [];
+
+function spawnPowerWave(origin, colorHex, maxRadius = 1.4) {
+  const mat = new THREE.MeshBasicMaterial({
+    color: colorHex, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false
+  });
+  const mesh = new THREE.Mesh(new THREE.RingGeometry(0.18, 0.34, 32), mat);
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.set(origin.x, origin.y + 0.22, origin.z);
+  powerWaveGroup.add(mesh);
+  powerWaves.push({ mesh, age: 0, maxAge: 0.38, maxRadius });
+}
+
+function attachWeaponToHero() {
+  if (currentWeaponMesh && currentWeaponMesh.parent) {
+    currentWeaponMesh.parent.remove(currentWeaponMesh);
+    currentWeaponMesh = null;
+  }
+  if (!currentRightHandBone || activeWeapon === 'none') return;
+  const tpl = weaponTemplates[activeWeapon];
+  if (!tpl) return;
+  const clone = tpl.clone(true);
+  currentRightHandBone.add(clone);
+  currentWeaponMesh = clone;
+}
+
+function setWeapon(w) {
+  activeWeapon = w;
+  document.querySelectorAll('#weapon-bar button').forEach(b => {
+    b.classList.toggle('active', b.dataset.weapon === w);
+  });
+  attachWeaponToHero();
+}
+
+document.querySelectorAll('#weapon-bar button').forEach(b => {
+  b.onclick = () => setWeapon(b.dataset.weapon);
+});
+window.addEventListener('keydown', e => {
+  if (e.code === 'Digit1') setWeapon('tools');
+  if (e.code === 'Digit2') setWeapon('axe');
+  if (e.code === 'Digit3') setWeapon('none');
+});
+
+function loadWeaponGLB(url, key, targetLen, emissiveHex, rotEuler) {
+  gltfLoader.load(url, gltf => {
+    const root = gltf.scene;
+    const box = new THREE.Box3().setFromObject(root);
+    const sz = box.getSize(new THREE.Vector3());
+    const ctr = box.getCenter(new THREE.Vector3());
+    const maxDim = Math.max(sz.x, sz.y, sz.z, 0.001);
+    const sc = targetLen / maxDim;
+    const wrap = new THREE.Group();
+    root.scale.setScalar(sc);
+    root.position.set(-ctr.x * sc, -ctr.y * sc, -ctr.z * sc + targetLen * 0.28);
+    root.traverse(o => {
+      if (o.isMesh && o.material) {
+        const m = o.material.clone();
+        m.emissive = new THREE.Color(emissiveHex);
+        m.emissiveIntensity = 0.55;
+        m.envMapIntensity = 1.1;
+        o.material = m;
+        o.castShadow = true;
+      }
+    });
+    wrap.add(root);
+    wrap.rotation.set(rotEuler[0], rotEuler[1], rotEuler[2]);
+    weaponTemplates[key] = wrap;
+    if (activeWeapon === key) attachWeaponToHero();
+  }, undefined, err => console.warn('weapon load skip:', key, err));
+}
+
+// === ENEMY TOY SAMURAI ===
+const enemyGroup = new THREE.Group();
+roomGroup.add(enemyGroup);
+const enemy = {
+  root: null,
+  mixer: null,
+  actions: {},
+  activeAction: null,
+  pos: new THREE.Vector3(0.95, 0, 0.55),
+  yaw: 0,
+  hp: 100,
+  maxHp: 100,
+  stunTimer: 0,
+  hurtFlash: 0,
+  respawnTimer: 0,
+  patrolAng: 0,
+  mat: null,
+  alive: true
+};
+
+function playEnemyClip(name, fade = 0.16) {
+  const next = enemy.actions[name] || enemy.actions.idle;
+  if (!next || next === enemy.activeAction) return;
+  next.reset().setEffectiveWeight(1).play();
+  if (enemy.activeAction) enemy.activeAction.crossFadeTo(next, fade, true);
+  enemy.activeAction = next;
+}
+
+function updateEnemyHud() {
+  const el = document.getElementById('hud-enemy');
+  if (!el) return;
+  if (!enemy.alive) {
+    el.textContent = `⚔️ Samurai: Kalah! (${Math.ceil(enemy.respawnTimer)}d)`;
+  } else {
+    el.textContent = `⚔️ Samurai: ${enemy.hp} / ${enemy.maxHp}`;
+  }
+}
+
+function loadEnemySamurai() {
+  gltfLoader.load('./assets/models/samurai.glb', gltf => {
+    const root = gltf.scene;
+    const box = new THREE.Box3().setFromObject(root);
+    const sz = box.getSize(new THREE.Vector3());
+    const ctr = box.getCenter(new THREE.Vector3());
+    const targetH = 1.9;
+    const s = targetH / Math.max(0.001, sz.y);
+
+    let firstMesh = null;
+    root.traverse(o => { if (o.isMesh && !firstMesh) firstMesh = o; });
+    if (!firstMesh) return;
+
+    const rigged = buildAutoRiggedSkinnedMesh(firstMesh, 'samurai');
+    rigged.skinnedMesh.castShadow = true;
+    enemy.mat = rigged.skinnedMesh.material;
+
+    const wrap = new THREE.Group();
+    wrap.add(rigged.skinnedMesh);
+    wrap.scale.setScalar(s * PLAY_SCALE * 1.15); // menacing toy rival!
+    wrap.position.set(-ctr.x * s * PLAY_SCALE * 1.15, -box.min.y * s * PLAY_SCALE * 1.15, -ctr.z * s * PLAY_SCALE * 1.15);
+
+    const holder = new THREE.Group();
+    holder.add(wrap);
+    holder.position.copy(enemy.pos);
+    enemyGroup.add(holder);
+
+    enemy.root = holder;
+    enemy.mixer = new THREE.AnimationMixer(wrap);
+    const clips = createMoCapStyleClips(rigged.hipsRestPos, rigged.height);
+    for (const [k, clip] of Object.entries(clips)) {
+      enemy.actions[k] = enemy.mixer.clipAction(clip);
+    }
+    playEnemyClip('idle', 0.01);
+    updateEnemyHud();
+    console.log('[TINYVERSE] Samurai enemy toy loaded & rigged!');
+  }, undefined, err => console.warn('samurai load skip:', err));
+}
+
+function triggerPlayerAttackPower() {
+  if (attackCooldown > 0) return;
+  const isAxe = activeWeapon === 'axe';
+  const isTools = activeWeapon === 'tools';
+  attackCooldown = isAxe ? 0.55 : 0.36;
+
+  playAttackSfx(activeWeapon);
+  const color = isAxe ? 0xff7b1f : (isTools ? 0x2de2ff : 0xffe27a);
+  const range = isAxe ? 1.55 : (isTools ? 1.35 : 1.05);
+  const dmg = isAxe ? 35 : (isTools ? 20 : 15);
+  spawnPowerWave(playerPos, color, range);
+
+  if (enemy.alive && enemy.root) {
+    const dist = enemy.pos.distanceTo(playerPos);
+    if (dist < range) {
+      enemy.hp = Math.max(0, enemy.hp - dmg);
+      enemy.hurtFlash = 0.22;
+      enemy.stunTimer = isTools ? 1.05 : 0.45; // Electric tools stun longer!
+      playHitSfx();
+      // Knockback!
+      const kx = enemy.pos.x - playerPos.x;
+      const kz = enemy.pos.z - playerPos.z;
+      const kl = Math.hypot(kx, kz) || 1;
+      const kb = isAxe ? 0.65 : 0.32;
+      enemy.pos.x += (kx / kl) * kb;
+      enemy.pos.z += (kz / kl) * kb;
+      if (enemy.hp <= 0) {
+        enemy.alive = false;
+        enemy.respawnTimer = 4.5;
+      }
+      updateEnemyHud();
+    }
+  }
+}
+
+function updateCombatAndEnemy(dt) {
+  if (attackCooldown > 0) attackCooldown -= dt;
+
+  // Update glowing shockwave rings
+  for (let i = powerWaves.length - 1; i >= 0; i--) {
+    const pw = powerWaves[i];
+    pw.age += dt;
+    const u = Math.min(1, pw.age / pw.maxAge);
+    const sc = 0.35 + u * pw.maxRadius * 2.2;
+    pw.mesh.scale.setScalar(sc);
+    pw.mesh.material.opacity = (1 - u) * 0.9;
+    if (pw.age >= pw.maxAge) {
+      powerWaveGroup.remove(pw.mesh);
+      pw.mesh.geometry.dispose();
+      pw.mesh.material.dispose();
+      powerWaves.splice(i, 1);
+    }
+  }
+
+  if (!enemy.root) return;
+  if (enemy.mixer) enemy.mixer.update(dt);
+
+  if (!enemy.alive) {
+    enemy.respawnTimer -= dt;
+    enemy.root.rotation.z = Math.min(Math.PI * 0.48, enemy.root.rotation.z + dt * 4.5);
+    enemy.root.position.y = Math.max(-0.18, enemy.root.position.y - dt * 0.4);
+    updateEnemyHud();
+    if (enemy.respawnTimer <= 0) {
+      enemy.alive = true;
+      enemy.hp = enemy.maxHp;
+      enemy.pos.set(0.95, 0, 0.55);
+      enemy.root.rotation.z = 0;
+      enemy.root.position.copy(enemy.pos);
+      updateEnemyHud();
+    }
+    return;
+  }
+
+  // Hurt emissive flash
+  if (enemy.hurtFlash > 0) {
+    enemy.hurtFlash -= dt;
+    if (enemy.mat && enemy.mat.emissive) {
+      enemy.mat.emissive.setHex(enemy.hurtFlash > 0 ? 0xff4422 : 0x000000);
+      enemy.mat.emissiveIntensity = enemy.hurtFlash > 0 ? 0.9 : 0.0;
+    }
+  }
+
+  if (enemy.stunTimer > 0) {
+    enemy.stunTimer -= dt;
+    playEnemyClip('idle', 0.12);
+    enemy.root.position.copy(enemy.pos);
+    return;
+  }
+
+  const dx = playerPos.x - enemy.pos.x;
+  const dz = playerPos.z - enemy.pos.z;
+  const dist = Math.hypot(dx, dz);
+
+  if (dist < 0.85) {
+    // Melee duel!
+    enemy.yaw = Math.atan2(dx, dz);
+    playEnemyClip('attack', 0.14);
+  } else if (dist < 4.8) {
+    // Chase player
+    const speed = 1.65;
+    enemy.pos.x += (dx / dist) * speed * dt;
+    enemy.pos.z += (dz / dist) * speed * dt;
+    enemy.yaw = Math.atan2(dx, dz);
+    playEnemyClip('run', 0.16);
+  } else {
+    // Gentle patrol around center floor
+    enemy.patrolAng += dt * 0.65;
+    const tx = 0.6 + Math.cos(enemy.patrolAng) * 1.1;
+    const tz = 0.6 + Math.sin(enemy.patrolAng) * 1.1;
+    const pdx = tx - enemy.pos.x, pdz = tz - enemy.pos.z;
+    const pd = Math.hypot(pdx, pdz);
+    if (pd > 0.08) {
+      enemy.pos.x += (pdx / pd) * 0.9 * dt;
+      enemy.pos.z += (pdz / pd) * 0.9 * dt;
+      enemy.yaw = Math.atan2(pdx, pdz);
+      playEnemyClip('walk', 0.2);
+    } else {
+      playEnemyClip('idle', 0.2);
+    }
+  }
+
+  resolveRoomCollision(enemy.pos, enemy.pos.y, 0.20);
+  enemy.root.position.copy(enemy.pos);
+  enemy.root.rotation.y = enemy.yaw;
+}
+
 loadCharacterURL('./assets/models/zeno.glb', 'ZENO');
 loadCustomRoom();
+loadWeaponGLB('./assets/models/weapon_tools.glb', 'tools', 0.62, 0x1ee6ff, [0, 0, Math.PI * 0.12]);
+loadWeaponGLB('./assets/models/weapon_axe.glb', 'axe', 0.88, 0xff6b1a, [0, Math.PI * 0.5, 0]);
+loadEnemySamurai();
 animate();

@@ -5,10 +5,11 @@ import * as THREE from 'three';
  * for ZENO, LUNA, BRUNO, and MIKA.
  */
 export const CHAR_RIGS = {
-  zeno:  { shY: 0.652, armZ: 0.525, hipZ: 0.550, shX: 0.165, elX: 0.285, wrX: 0.405, armX0: 0.28, armX1: 0.35, armYLo: 0.565, armYLo1: 0.600, armYHi1: 0.695, armYHi: 0.730, bpZ0: -0.28, bpZ1: -0.06, outerX0: 0.36, outerX1: 0.46 },
-  luna:  { shY: 0.683, armZ: 0.521, hipZ: 0.523, shX: 0.165, elX: 0.285, wrX: 0.405, armX0: 0.28, armX1: 0.35, armYLo: 0.595, armYLo1: 0.630, armYHi1: 0.725, armYHi: 0.760, bpZ0: -0.28, bpZ1: -0.06, outerX0: 0.36, outerX1: 0.46 },
-  bruno: { shY: 0.681, armZ: 0.569, hipZ: 0.640, shX: 0.210, elX: 0.320, wrX: 0.415, armX0: 0.34, armX1: 0.42, armYLo: 0.585, armYLo1: 0.620, armYHi1: 0.740, armYHi: 0.775, bpZ0: -0.28, bpZ1: -0.04, outerX0: 0.46, outerX1: 0.54 },
-  mika:  { shY: 0.690, armZ: 0.580, hipZ: 0.552, shX: 0.165, elX: 0.285, wrX: 0.405, armX0: 0.30, armX1: 0.38, armYLo: 0.620, armYLo1: 0.655, armYHi1: 0.725, armYHi: 0.755, bpZ0: -0.26, bpZ1: -0.04, outerX0: 0.48, outerX1: 0.56 }
+  zeno:    { shY: 0.648, armZ: 0.495, hipZ: 0.525, shX: 0.165, elX: 0.285, wrX: 0.405, armX0: 0.28, armX1: 0.35, armYLo: 0.565, armYLo1: 0.600, armYHi1: 0.695, armYHi: 0.725, bpZ0: -0.30, bpZ1: -0.06, outerX0: 0.38, outerX1: 0.48 },
+  luna:    { shY: 0.683, armZ: 0.521, hipZ: 0.523, shX: 0.165, elX: 0.285, wrX: 0.405, armX0: 0.28, armX1: 0.35, armYLo: 0.595, armYLo1: 0.630, armYHi1: 0.725, armYHi: 0.760, bpZ0: -0.28, bpZ1: -0.06, outerX0: 0.36, outerX1: 0.46 },
+  bruno:   { shY: 0.681, armZ: 0.569, hipZ: 0.640, shX: 0.210, elX: 0.320, wrX: 0.415, armX0: 0.34, armX1: 0.42, armYLo: 0.585, armYLo1: 0.620, armYHi1: 0.740, armYHi: 0.775, bpZ0: -0.28, bpZ1: -0.04, outerX0: 0.46, outerX1: 0.54 },
+  mika:    { shY: 0.690, armZ: 0.580, hipZ: 0.552, shX: 0.165, elX: 0.285, wrX: 0.405, armX0: 0.30, armX1: 0.38, armYLo: 0.620, armYLo1: 0.655, armYHi1: 0.725, armYHi: 0.755, bpZ0: -0.26, bpZ1: -0.04, outerX0: 0.48, outerX1: 0.56 },
+  samurai: { shY: 0.626, armZ: 0.607, hipZ: 0.315, shX: 0.165, elX: 0.285, wrX: 0.405, armX0: 0.28, armX1: 0.36, armYLo: 0.495, armYLo1: 0.540, armYHi1: 0.740, armYHi: 0.785, bpZ0: -0.35, bpZ1: -0.10, outerX0: 0.40, outerX1: 0.50 }
 };
 
 function smoothstep(e0, e1, x) {
